@@ -114,7 +114,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
         if (event === "error") {
           finished = true;
-          set({ error: String(payload.message ?? "Agent run failed"), activityNote: "idle" });
+          set({ error: String(payload.code ?? "AGENT_RUN_FAILED"), activityNote: "idle" });
         }
       }, { signal: abort.signal, mode });
       if (current() && !finished) set({ error: "Connection closed before the research finished. Check task history before retrying." });

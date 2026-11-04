@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from src.errors import ConfigurationError, ExternalProviderError
 
 from ..dependencies import get_current_user_id, get_database
 from ...agent.graph import build_agent_runtime
@@ -49,6 +50,20 @@ async def _ensure_session(database: Database, user_id: str, session_id: str | No
 ProgressCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
+def public_run_failure(exc: BaseException) -> tuple[str, str]:
+    if isinstance(exc, TimeoutError):
+        return "AGENT_RUN_TIMEOUT", "本次研究超过时间限制，尚未完成。会话记录已保留，请缩小问题范围后重试。"
+    if isinstance(exc, ExternalProviderError):
+        if (exc.details or {}).get("http_status") in {401, 403}:
+            return "CONFIGURATION_ERROR", "此功能暂未配置完成，请联系网站维护者。"
+        if (exc.details or {}).get("kind") == "timeout":
+            return "MODEL_TIMEOUT", "模型响应超时，本次研究未完成。会话记录已保留，可以稍后重试。"
+        return "MODEL_UNAVAILABLE", "模型服务暂时不可用，本次研究未完成。会话记录已保留，请稍后重试。"
+    if isinstance(exc, ConfigurationError):
+        return "CONFIGURATION_ERROR", "此功能暂未配置完成，请联系网站维护者。"
+    return "AGENT_RUN_FAILED", "研究暂未完成，请稍后重试；若持续出现，请联系网站维护者。"
+
+
 async def _load_user_context(database: Database, user_id: str) -> tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any] | None]:
     async with database.session() as session:
         portfolio = await session.scalar(select(PortfolioRecord).where(PortfolioRecord.user_id == user_id))
@@ -74,10 +89,26 @@ async def _load_user_context(database: Database, user_id: str) -> tuple[dict[str
 
 async def _save_run_failure(
     database: Database, user_id: str, run_id: str, exc: BaseException, status: str,
+    *, diagnostics: dict[str, Any] | None = None, duration_ms: int = 0,
 ) -> None:
     detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
     async with database.session() as session:
-        await AgentRunRepository(session, user_id).save_failure(run_id, detail, status)
+        repository = AgentRunRepository(session, user_id)
+        run = await repository.get(run_id)
+        if run:
+            diagnostics = diagnostics or {}
+            attempts = diagnostics.get("model_attempts", [])
+            run.state = {**(run.state or {}),
+                "error_code": "AGENT_RUN_CANCELLED" if status == "cancelled" else public_run_failure(exc)[0],
+                "metrics": {
+                    "duration_ms": duration_ms, "stage": diagnostics.get("stage"),
+                    "phases": diagnostics.get("phases", []), "model_attempts": attempts,
+                    "llm_calls": len(attempts) or sum(p.get("attempts", 1) for p in diagnostics.get("phases", [])),
+                    "tool_calls": len(diagnostics.get("tools", [])), "tools": diagnostics.get("tools", []),
+                    "usage_complete": False,
+                },
+            }
+        await repository.save_failure(run_id, detail, status)
 
 
 async def _run(
@@ -95,12 +126,13 @@ async def _run(
         await sessions.add_message(session_item.id, "user", body.message)
         run = await AgentRunRepository(session, user_id).create(session_item.id, run_id)
         run.state = {"question": body.message, "mode": body.mode}
+    started = time.perf_counter()
+    runtime = None
     try:
         portfolio_context, user_preferences, risk_profile = await _load_user_context(database, user_id)
         settings = request.app.state.settings.model_copy(update={"agent": request.app.state.settings.agent.model_copy(update={"research_mode": body.mode})})
         if body.mode == "quick":
             settings = settings.model_copy(update={"agent": settings.agent.model_copy(update={"max_steps": min(settings.agent.max_steps, 4), "max_tokens": min(settings.agent.max_tokens, 1600), "run_timeout_seconds": min(settings.agent.run_timeout_seconds, 90)})})
-        started = time.perf_counter()
         runtime = build_agent_runtime(
             settings,
             tools=build_tool_registry(
@@ -122,11 +154,18 @@ async def _run(
             max_steps=settings.agent.max_steps,
         )
     except asyncio.CancelledError as exc:
-        await asyncio.shield(_save_run_failure(database, user_id, run_id, exc, "cancelled"))
+        await asyncio.shield(_save_run_failure(
+            database, user_id, run_id, exc, "cancelled",
+            diagnostics=getattr(runtime, "diagnostics", None), duration_ms=round((time.perf_counter() - started) * 1000),
+        ))
         raise
     except Exception as exc:
-        await _save_run_failure(database, user_id, run_id, exc, "failed")
+        await _save_run_failure(
+            database, user_id, run_id, exc, "failed",
+            diagnostics=getattr(runtime, "diagnostics", None), duration_ms=round((time.perf_counter() - started) * 1000),
+        )
         raise
+    model_attempts = getattr(runtime, "diagnostics", {}).get("model_attempts", [])
     serializable = {
         "run_id": run_id, "session_id": session_item.id, "status": state.get("status"),
         "final_answer": state.get("final_answer"), "verification": state.get("verification_result"),
@@ -139,6 +178,8 @@ async def _run(
             "llm_calls": state.get("current_step", 0), "tool_calls": len(state.get("tool_results", [])),
             "usage": state.get("usage", {}), "duration_ms": round((time.perf_counter() - started) * 1000),
             "phases": state.get("performance", []),
+            "model_attempts": model_attempts,
+            "usage_complete": bool(model_attempts) and all(a.get("usage_complete", False) for a in model_attempts),
             "reasoning_strategy": settings.agent.deep_reasoning_strategy if body.mode == "deep" else "default",
             "tool_context": {"raw_chars": sum(t.get("raw_chars", 0) for t in state.get("tool_results", [])),
                 "model_chars": sum(t.get("context_chars", 0) for t in state.get("tool_results", []))},
@@ -216,9 +257,10 @@ async def chat_stream(request: Request, body: ChatRequest, database: Database = 
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            code, message = public_run_failure(exc)
             yield encode(
                 "error",
-                {"run_id": run_id, "code": "AGENT_RUN_FAILED", "message": "研究暂未完成，请稍后重试；若持续出现，请联系网站维护者。"},
+                {"run_id": run_id, "code": code, "message": message},
             )
         finally:
             if not task.done():

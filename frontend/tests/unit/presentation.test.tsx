@@ -11,6 +11,14 @@ const zh = (cn: string, _en: string) => cn;
 const en = (_cn: string, english: string) => english;
 
 describe("user-facing presentation boundary", () => {
+  it.each(["MODEL_TIMEOUT", "AGENT_RUN_TIMEOUT", "MODEL_UNAVAILABLE"])("translates stable research error codes without diagnostic text: %s", code => {
+    const chinese = userError({code, message:diagnostic}, zh);
+    const english = userError(code, en);
+    expect(chinese).toContain("会话记录已保留");
+    expect(english).toContain("Your conversation is saved");
+    expect(chinese + english).not.toMatch(/CANARY|Traceback|PRIVATE/);
+    expect(chinese).not.toBe(english);
+  });
   it.each([
     '<tool_call><function=goldspot_query_gold_price><parameter=product_type>国内期货</parameter></function></tool_call>',
     '<tool_call><function=goldspot_query_gold_price',

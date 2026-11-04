@@ -17,6 +17,27 @@ function View() {
 }
 
 describe("route-independent chat runtime", () => {
+  it("keeps a stable error code and the old conversation after model timeout", async () => {
+    useChatStore.setState({ sessionId: "old-session", messages: [{role:"assistant",content:"old answer"}] });
+    vi.mocked(streamChat).mockImplementation(async (_, sessionId, emit) => {
+      expect(sessionId).toBe("old-session");
+      emit("error", {code:"MODEL_TIMEOUT", message:"PRIVATE_DIAGNOSTIC"});
+    });
+    await useChatStore.getState().send("follow-up", "deep");
+    expect(useChatStore.getState().error).toBe("MODEL_TIMEOUT");
+    expect(useChatStore.getState().busy).toBe(false);
+    expect(useChatStore.getState().notice).toBe("");
+    expect(useChatStore.getState().messages[0].content).toBe("old answer");
+    expect(useChatStore.getState().sessionId).toBe("old-session");
+    vi.mocked(streamChat).mockImplementation(async (_, __, emit) => {
+      emit("answer_delta", {delta:"recovered"});
+      emit("run_finished", {run_id:"r2", session_id:"old-session", status:"completed"});
+    });
+    await useChatStore.getState().send("retry", "deep");
+    expect(useChatStore.getState().error).toBeNull();
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe("recovered");
+  });
+
   it("continues after the page unmounts and restores the answer on return", async () => {
     let emit!: Parameters<typeof streamChat>[2], finish!: () => void;
     let signal!: AbortSignal;

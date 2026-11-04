@@ -19,6 +19,7 @@ from src.settings import AppSettings
 
 from ..llm.base import LLMGateway
 from ..llm.gateway import build_llm_gateway
+from ..llm.execution import ModelExecution, model_execution
 from ..llm.protocol import has_tool_protocol
 from ..tools.registry import ToolRegistry, build_tool_registry
 from .guardrails import apply_financial_guardrail, verify_tool_results
@@ -36,6 +37,8 @@ class GoldAgentRuntime:
         self.gateway = gateway
         self.tools = tools
         self._progress_callback: ProgressCallback | None = None
+        self.diagnostics: dict[str, Any] = {"phases": [], "model_attempts": [], "tools": []}
+        self._deadline: float | None = None
         async def complete_research() -> dict:
             """Declare that after this batch of evidence tools, final research synthesis can begin. Call alongside the last independent tool batch, not instead of required evidence tools."""
             return {"next": "synthesize_after_this_batch"}
@@ -43,6 +46,8 @@ class GoldAgentRuntime:
         self.graph = self._build_graph(checkpointer or MemorySaver())
 
     async def _emit(self, event: str, **payload: Any) -> None:
+        if event == "run_progress" and payload.get("stage"):
+            self.diagnostics["stage"] = payload["stage"]
         if self._progress_callback is not None:
             await self._progress_callback(event, payload)
 
@@ -134,16 +139,42 @@ class GoldAgentRuntime:
         # budget, and planning must leave a response for evidence synthesis.
         for attempt in range(2):
             started = time.perf_counter()
-            response = await gateway.chat(messages, selected_tools)
+            request_attempts = []
+
+            def record_attempt(record):
+                entry = {**record, "phase": phase, "step": step + len(request_attempts)}
+                request_attempts.append(entry)
+                self.diagnostics["model_attempts"].append(entry)
+
+            async def retry_progress():
+                await self._emit("run_progress", stage="model_retry", message="模型服务响应暂时异常，正在重试…")
+
+            reserve = 1 if phase == "plan" else 0
+            limits = ModelExecution(
+                deadline=self._deadline if self._deadline is not None else time.monotonic() + self.settings.agent.run_timeout_seconds,
+                max_attempts=max(1, min(2, state.get("max_steps", self.settings.agent.max_steps) - step + 1 - reserve)),
+                on_attempt=record_attempt, on_retry=retry_progress,
+            )
+            try:
+                with model_execution(limits):
+                    response = await gateway.chat(messages, selected_tools)
+            except BaseException as exc:
+                self.diagnostics["phases"].append({
+                    "phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
+                    "status": "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed",
+                    "attempts": len(request_attempts) or 1, "repair_attempt": attempt,
+                })
+                raise
+            step += max(0, len(request_attempts) - 1)
             issue = self._response_issue(response, phase, selected_tools)
             performance.append({"phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
                 "input_chars": sum(len(str(m.content)) for m in messages), "finish_reason": response.finish_reason,
-                "repair_attempt": attempt, "response_issue": issue})
+                "repair_attempt": attempt, "response_issue": issue, "attempts": len(request_attempts) or 1})
+            self.diagnostics["phases"].append(dict(performance[-1]))
             for key in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "cached_tokens"):
                 usage[key] = usage.get(key, 0) + (getattr(response, key, None) or 0)
             if not issue:
                 break
-            reserve = 1 if phase == "plan" else 0
             if attempt == 0 and step + reserve < state.get("max_steps", self.settings.agent.max_steps):
                 await self._emit("run_progress", stage="response_repair", message="正在重新校验研究请求…")
                 # Do not echo the invalid response or execute/alias XML names.
@@ -253,6 +284,7 @@ class GoldAgentRuntime:
             duration_ms=observation.get("duration_ms"),
             message=f"工具 {name} 已完成" if not observation.get("error") else f"工具 {name} 执行失败",
         )
+        self.diagnostics["tools"].append({"tool": name, "success": not bool(observation.get("error")), "duration_ms": observation["duration_ms"]})
         return ToolMessage(content=content, tool_call_id=call_id, name=name), observation
 
     async def _verify_results(self, state: GoldAgentState) -> dict[str, Any]:
@@ -292,6 +324,8 @@ class GoldAgentRuntime:
         max_steps: int | None = None,
     ) -> GoldAgentState:
         resolved_run_id = run_id or str(uuid.uuid4())
+        self.diagnostics = {"phases": [], "model_attempts": [], "tools": []}
+        self._deadline = time.monotonic() + self.settings.agent.run_timeout_seconds
         config = {"configurable": {"thread_id": f"{user_id}:{session_id}"}, "recursion_limit": (max_steps or self.settings.agent.max_steps) * 3 + 10}
         if history is None:
             previous = await self.graph.aget_state(config)
@@ -319,6 +353,7 @@ class GoldAgentRuntime:
             ) from exc
         finally:
             self._progress_callback = None
+            self._deadline = None
 
     async def events(self, **kwargs) -> AsyncIterator[dict[str, Any]]:
         run_id = kwargs.get("run_id") or str(uuid.uuid4())

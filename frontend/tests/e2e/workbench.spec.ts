@@ -39,6 +39,38 @@ async function mockApi(page: Page) {
 
 test.beforeEach(async ({ page }) => mockApi(page));
 
+for (const locale of ["zh", "en"] as const) {
+  test(`old conversation survives model timeout and can retry (${locale})`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("goldagent.locale", value), locale);
+    await page.route("**/api/v1/sessions", route => ok(route, [{id:"old-session",title:"离线历史会话",status:"active",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}]));
+    await page.route("**/api/v1/sessions/old-session/messages", route => ok(route, [{id:"old-message",role:"assistant",content:"保留的离线历史回答",created_at:"2026-01-01T00:00:00Z"}]));
+    let requests = 0;
+    await page.route("**/api/v1/chat/stream", route => {
+      expect(route.request().postDataJSON().session_id).toBe("old-session");
+      requests++;
+      const events = requests === 1
+        ? 'event: run_started\ndata: {"run_id":"failed-run"}\n\nevent: error\ndata: {"code":"MODEL_TIMEOUT","message":"Traceback PRIVATE_ERROR_CANARY"}\n\n'
+        : 'event: answer_delta\ndata: {"delta":"离线重试已完成"}\n\nevent: run_finished\ndata: {"run_id":"recovered-run","session_id":"old-session","status":"completed"}\n\n';
+      return route.fulfill({status:200,contentType:"text/event-stream",body:events});
+    });
+    await page.goto("/chat");
+    await page.getByRole("button", {name:locale === "zh" ? "会话历史" : "History",exact:true}).click();
+    await page.getByRole("button", {name:"离线历史会话",exact:true}).click();
+    await expect(page.getByText("保留的离线历史回答", {exact:true})).toBeVisible();
+    await page.getByRole("textbox").fill("离线模拟超时");
+    await page.getByRole("button", {name:locale === "zh" ? "发送" : "Send",exact:true}).click();
+    const timeout = locale === "zh" ? "模型响应超时" : "The model timed out";
+    await expect(page.locator("main")).toContainText(timeout);
+    await expect(page.locator("main")).not.toContainText(/PRIVATE_ERROR_CANARY|Traceback|研究已保存到任务记录|Research saved to task history/);
+    await page.getByRole("textbox").fill("继续离线研究");
+    await page.getByRole("button", {name:locale === "zh" ? "发送" : "Send",exact:true}).click();
+    await expect(page.getByText("离线重试已完成", {exact:true})).toBeVisible();
+    await expect(page.getByText("保留的离线历史回答", {exact:true})).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(timeout);
+    expect(requests).toBe(2);
+  });
+}
+
 test("legacy tool-protocol answers are not presented as completed analysis", async ({ page }) => {
   const leaked = '<tool_call><function=goldspot_query_gold_price><parameter=product_type>国内期货</parameter></function></tool_call><tool_call><function=goldspot_search_gold_news><parameter=query>美联储 黄金价格 加息 降息 最新</parameter><parameter=days_back>5</parameter><parameter=max_results>10</parameter></function></tool_call><tool_call><function=goldspot_calculate_technical_indicators><parameter=commodity_symbol>AU0</parameter></function></tool_call>\n仅供投资分析参考，不构成投资建议，也不执行任何自动交易。';
   await page.route("**/api/v1/chat/stream", route => route.fulfill({status:200,contentType:"text/event-stream",body:`event: answer_delta\ndata: ${JSON.stringify({delta:leaked})}\n\nevent: run_finished\ndata: ${JSON.stringify({run_id:"fixture-protocol",session_id:"session-1",status:"incomplete"})}\n\n`}));

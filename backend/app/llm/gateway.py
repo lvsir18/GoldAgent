@@ -13,14 +13,16 @@ import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from src.errors import ConfigurationError, ExternalProviderError
 from src.settings import AppSettings
 
 from .base import ChatResponse, LLMGateway, ToolCall
+from .execution import current_execution
 
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
+RETRY_DELAY_SECONDS = 0.5
+RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 
 def _message_payload(message: BaseMessage) -> dict[str, Any]:
@@ -136,14 +138,55 @@ class OpenAICompatibleGateway(LLMGateway):
                 message.pop("reasoning_content", None)
         return payload
 
-    @retry(
-        stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, min=0.5, max=4),
-        retry=retry_if_exception_type((httpx.TimeoutException, httpx.NetworkError)), reraise=True,
-    )
-    async def chat(self, messages: list[BaseMessage], tools: list[BaseTool] | None = None) -> ChatResponse:
+    async def chat(
+        self, messages: list[BaseMessage], tools: list[BaseTool] | None = None,
+        *, max_attempts: int = 2,
+    ) -> ChatResponse:
+        execution = current_execution.get()
+        attempts = min(2, max_attempts, execution.max_attempts if execution else 2)
+        for attempt in range(attempts):
+            remaining = execution.deadline - time.monotonic() if execution else self.timeout_seconds
+            if remaining <= 0:
+                raise TimeoutError("Agent run deadline exhausted before model request")
+            started = time.perf_counter()
+            record = {"attempt": attempt + 1, "status": "completed", "error_code": None}
+            try:
+                result = await self._chat_once(messages, tools, min(self.timeout_seconds, remaining))
+                record["usage_complete"] = result.prompt_tokens is not None and result.completion_tokens is not None
+                return result
+            except ExternalProviderError as exc:
+                details = exc.details or {}
+                record.update(status="failed", error_code=details.get("kind"), http_status=details.get("http_status"))
+                if execution and details.get("kind") == "timeout" and time.monotonic() >= execution.deadline:
+                    raise TimeoutError("Agent run deadline exhausted during model request") from exc
+                delay = max(RETRY_DELAY_SECONDS, details.get("retry_after_seconds", 0))
+                # Leave a useful retry window, rather than starting a request as
+                # the run deadline expires. The outer run timeout still applies.
+                enough_time = delay <= 10 and (execution is None or execution.deadline - time.monotonic() >= delay + min(10, self.timeout_seconds))
+                if attempt + 1 >= attempts or not details.get("retryable") or not enough_time:
+                    raise
+            except asyncio.CancelledError:
+                record.update(status="cancelled", error_code="cancelled")
+                raise
+            except Exception:
+                record.update(status="failed", error_code="invalid_response")
+                raise
+            finally:
+                record["duration_ms"] = round((time.perf_counter() - started) * 1000)
+                if execution:
+                    execution.on_attempt(record)
+            if execution:
+                await execution.on_retry()
+            await asyncio.sleep(delay)
+        raise RuntimeError("No model request attempts available")
+
+    async def _chat_once(
+        self, messages: list[BaseMessage], tools: list[BaseTool] | None,
+        timeout_seconds: float,
+    ) -> ChatResponse:
         started = time.perf_counter()
         try:
-            async with asyncio.timeout(self.timeout_seconds):
+            async with asyncio.timeout(timeout_seconds):
                 async with self._http_client() as client:
                     response = await client.post(
                         f"{self.base_url}/chat/completions",
@@ -152,12 +195,29 @@ class OpenAICompatibleGateway(LLMGateway):
                     )
                     response.raise_for_status()
         except TimeoutError as exc:
-            raise ExternalProviderError(
+            error = ExternalProviderError(
                 self.provider,
-                f"LLM request exceeded the {self.timeout_seconds}s total timeout",
-            ) from exc
+                f"LLM request exceeded the {timeout_seconds:g}s total timeout",
+            )
+            error.details.update(kind="timeout", retryable=True)
+            raise error from exc
         except httpx.HTTPError as exc:
-            raise ExternalProviderError(self.provider, f"LLM request failed: {type(exc).__name__}") from exc
+            error = ExternalProviderError(self.provider, f"LLM request failed: {type(exc).__name__}")
+            timeout = isinstance(exc, httpx.TimeoutException)
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+            error.details.update(
+                kind="timeout" if timeout else "unavailable",
+                http_status=status,
+                retryable=isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)) or status in RETRYABLE_STATUS_CODES,
+            )
+            if isinstance(exc, httpx.HTTPStatusError):
+                try:
+                    delay = float(exc.response.headers.get("Retry-After", "0"))
+                    if 0 < delay < float("inf"):
+                        error.details["retry_after_seconds"] = delay
+                except ValueError:
+                    pass
+            raise error from exc
         finally:
             self.last_latency_ms = (time.perf_counter() - started) * 1000
         payload = response.json()

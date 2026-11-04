@@ -50,6 +50,7 @@ export function AgentChat() {
       plan: ["正在并行采集研究证据…", "Collecting research evidence…"],
       synthesize: ["证据已就绪，正在深度综合结论…", "Evidence ready; synthesizing the research…"],
       response_repair: ["正在重新校验研究请求…", "Checking the research request again…"],
+      model_retry: ["模型服务响应暂时异常，正在重试…", "The model service had a temporary issue; retrying…"],
     };
     const pair = labels[stage];
     return pair ? text(pair[0], pair[1]) : text("正在执行…", "Working…");

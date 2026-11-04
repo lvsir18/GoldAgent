@@ -3,9 +3,12 @@ export type Translate = (zh: string, en: string) => string;
 
 export function userError(error: unknown, text: Translate): string {
   const value = error as { code?: string; status?: number; message?: string } | null;
-  const code = value?.code;
+  const code = typeof error === "string" ? error : value?.code;
   const message = typeof error === "string" ? error : value?.message ?? "";
   const status = value?.status ?? Number(message.match(/HTTP (\d{3})/)?.[1]);
+  if (code === "MODEL_TIMEOUT") return text("模型响应超时，本次研究未完成。会话记录已保留，可以稍后重试。", "The model timed out and this research is incomplete. Your conversation is saved; retry later.");
+  if (code === "AGENT_RUN_TIMEOUT") return text("本次研究超过时间限制，尚未完成。会话记录已保留，请缩小问题范围后重试。", "Research exceeded its time limit and is incomplete. Your conversation is saved; narrow the question and retry.");
+  if (code === "MODEL_UNAVAILABLE") return text("模型服务暂时不可用，本次研究未完成。会话记录已保留，请稍后重试。", "The model service is temporarily unavailable and this research is incomplete. Your conversation is saved; retry later.");
   if (status === 401) return text("请检查登录信息，或重新登录后再试。", "Check your login details or sign in again.");
   if (status === 403) return text("你暂时没有权限查看或修改这项内容。", "You do not have access to this content.");
   if (status === 404) return text("内容不存在或已被删除，请刷新列表。", "This item is unavailable or was deleted. Refresh the list.");

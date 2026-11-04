@@ -4,8 +4,6 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from backend.app.llm.gateway import OpenAICompatibleGateway
-
 
 class BudgetExceeded(RuntimeError):
     pass
@@ -55,10 +53,10 @@ class MeteredGateway:
         chars = len(json.dumps(self.inner._payload(messages, tools), ensure_ascii=False))
         self.budget.reserve(self.inner.max_tokens, chars)
         self.ledger["calls"] += 1
-        # Disable Tenacity retry for the benchmark: every paid HTTP attempt must
+        # Disable adapter retries for the benchmark: every paid HTTP attempt must
         # reserve budget, and a timeout must not silently start another request.
         try:
-            response = await OpenAICompatibleGateway.chat.__wrapped__(self.inner, messages, tools)
+            response = await self.inner.chat(messages, tools, max_attempts=1)
         except BaseException:
             self.ledger["usage_complete"] = False
             raise
