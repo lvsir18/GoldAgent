@@ -163,13 +163,15 @@ class GoldAgentRuntime:
                     "phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
                     "status": "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed",
                     "attempts": len(request_attempts) or 1, "repair_attempt": attempt,
+                    "max_tokens": getattr(gateway, "max_tokens", None),
                 })
                 raise
             step += max(0, len(request_attempts) - 1)
             issue = self._response_issue(response, phase, selected_tools)
             performance.append({"phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
                 "input_chars": sum(len(str(m.content)) for m in messages), "finish_reason": response.finish_reason,
-                "repair_attempt": attempt, "response_issue": issue, "attempts": len(request_attempts) or 1})
+                "repair_attempt": attempt, "response_issue": issue, "attempts": len(request_attempts) or 1,
+                "max_tokens": getattr(gateway, "max_tokens", None)})
             self.diagnostics["phases"].append(dict(performance[-1]))
             for key in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "cached_tokens"):
                 usage[key] = usage.get(key, 0) + (getattr(response, key, None) or 0)
@@ -183,6 +185,10 @@ class GoldAgentRuntime:
                     if selected_tools else
                     "当前是最终回答阶段，没有可调用工具。只输出有已有证据支持的分析正文；不得输出工具指令。缺少资料时明确说明，不能假装已经查询。")
                 messages = [SystemMessage(content=str(messages[0].content) + "\n上一响应不符合本阶段协议或被截断，请重新生成。" + contract), *messages[1:]]
+                if phase == "plan" and response.finish_reason == "length" and hasattr(self.gateway, "for_phase"):
+                    # Rebuild from the run gateway so the initial planning cap
+                    # does not prevent one bounded increase for length repair.
+                    gateway = self.gateway.for_phase("plan_repair")
                 step += 1
                 continue
             return {"messages": [*state["messages"], AIMessage(content="本次研究请求未能正确完成，尚未生成可用结论。请重新发送问题或缩小研究范围；已获取的资料不代表完整分析。")],

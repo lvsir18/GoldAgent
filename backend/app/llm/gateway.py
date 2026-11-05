@@ -62,7 +62,7 @@ class OpenAICompatibleGateway(LLMGateway):
         self, *, provider: str, model: str, api_key: str, base_url: str,
         temperature: float = 0.2, max_tokens: int = 4096, timeout_seconds: int = 120,
         bound_tools: list[BaseTool] | None = None,
-        thinking: str | None = None, planning_max_tokens: int = 1024,
+        thinking: str | None = None, planning_max_tokens: int = 2048,
     ):
         if not api_key:
             raise ConfigurationError(f"API key for provider '{provider}' is not configured")
@@ -105,11 +105,13 @@ class OpenAICompatibleGateway(LLMGateway):
         )
 
     def for_phase(self, phase: str) -> "OpenAICompatibleGateway":
+        planning = phase in {"plan", "plan_repair"}
+        planning_limit = min(self.max_tokens, 4096, self.planning_max_tokens * (2 if phase == "plan_repair" else 1))
         gateway = OpenAICompatibleGateway(provider=self.provider, model=self.model, api_key=self.api_key,
             base_url=self.base_url, temperature=self.temperature,
-            max_tokens=min(self.max_tokens, self.planning_max_tokens) if phase == "plan" else self.max_tokens,
+            max_tokens=planning_limit if planning else self.max_tokens,
             timeout_seconds=self.timeout_seconds, bound_tools=None,
-            thinking="disabled" if phase in {"plan", "quick", "quick_synthesize"} else "enabled", planning_max_tokens=self.planning_max_tokens)
+            thinking="disabled" if planning or phase in {"quick", "quick_synthesize"} else "enabled", planning_max_tokens=self.planning_max_tokens)
         gateway._client = self._client
         return gateway
 

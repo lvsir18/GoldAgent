@@ -59,7 +59,7 @@ async def test_mimo_phase_controls_and_reasoning_replay(monkeypatch):
     gateway = OpenAICompatibleGateway(provider="mimo",model="mimo-v2.6-pro",api_key="test",base_url="https://llm.invalid",max_tokens=4096)
     response = await gateway.for_phase("plan").chat([HumanMessage(content="test")])
     assert captured[-1]["thinking"] == {"type":"disabled"}
-    assert captured[-1]["max_completion_tokens"] == 1024
+    assert captured[-1]["max_completion_tokens"] == 2048
     assert "max_tokens" not in captured[-1]
     assert response.reasoning_tokens == 9
     assert response.cached_tokens == 4
