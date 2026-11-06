@@ -102,3 +102,22 @@ python -m evals.runners.benchmark --engine replay --dataset evals/datasets/news_
 ```
 
 引用提取修复后，旧模型轨迹可重新评分而无需再次消费模型。比较必须两端使用同一个评分器版本，不得把不同版本的报告直接比作模型提升。
+
+## 同证据对照与黄金因子研究
+
+新增两个独立入口，不并入原 63 题的历史成绩：
+
+```powershell
+# 已知答案脚本检查三组对照设施；不证明模型能力
+python -m evals.runners.agent_comparison --engine replay --split development
+
+# 只冻结题目、共同证据和协议，不调用模型
+python -m evals.runners.agent_comparison --engine replay --prepare-only
+
+# 公开真实行情及宏观历史版本；无 LLM，缺版本时非零退出
+python -m evals.runners.gold_quant --symbol GC --market INTL
+```
+
+Agent 对照按相同证据、相同模型、两个 Agent 相同工具和共同回答合同进行；当前 8 开发题 + 8 初步保留题不足以证明普遍优越性。真实模型仍须当次授权及 `--allow-paid`，原始轨迹和盲审只留本地。本轮 MiMo 开发题三组均 8/8，未执行保留题；发现否定引用误判后，保留原轨迹并用 `python -m evals.runners.rescore_comparison <原目录>` 统一重算三组，无额外模型调用。对照 CLI 的退出码表示完整执行覆盖，合同失败需要阅读报告，不等于原工作流验收 CLI 的语义。详见 [对照协议、试跑失败与限制](../docs/AGENT_COMPARISON.md)。
+
+量化研究比较价格不变、价格 Ridge 和宏观 Ridge；保留缺因子的失败起点、严格训练标签边界及保护区间使用账本。宏观 CSV 快照不冒充历史版本，成本模拟不冒充可交易期货回测；配置及真实公开数据验证结果见 [黄金因子研究](../docs/GOLD_FACTOR_RESEARCH.md)。

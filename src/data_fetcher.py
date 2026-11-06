@@ -1,11 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""
-数据获取模块 - 国际金价终极修复版
-策略：
-1. 尝试 ak.futures_global_commodity_hist
-2. 尝试 ak.futures_foreign_commodity_realtime (如果支持历史)
-3. 【保底】使用美国黄金 ETF (GLD) 数据代理国际金价 (相关性极高)
+"""Legacy domestic-data and observed-FX conversion utilities.
+
+The backend obtains international GC futures directly from its market provider.
+This optional CLI conversion is a reference, never a direct international quote.
 """
 
 import logging
@@ -19,13 +17,12 @@ class DataFetcher:
         self.logger = logging.getLogger(__name__)
 
     def fetch_international_gold(self, symbol="SYNTHETIC", period="1y"):
+        """旧 CLI 的 AU0/实际汇率换算参考，不是国际市场直接行情。
+
+        缺少实际汇率或覆盖不足时明确失败，不使用年度估计或固定值。
+        Web 与 Agent 的国际行情已改用独立 GC 期货 Provider。
         """
-        【终极方案】通过国内金价和汇率合成国际金价
-        修改点：
-        1. 默认返回全量历史数据，不再内部强制过滤 1 年
-        2. 优化汇率获取接口
-        """
-        self.logger.info("🔄 启动合成策略：国内金价 * 汇率 -> 国际金价...")
+        self.logger.info("生成 AU0/实际汇率换算参考（非国际市场直接报价）...")
         
         try:
             # 1. 获取国内黄金数据 (全量)
@@ -93,28 +90,10 @@ class DataFetcher:
                 self.logger.warning(f"   ✗ 新浪接口执行失败: {e}")
                 fx_series = None
 
-            # --- 尝试方法 B: 年份加权估算汇率 (保底方案) ---
+            # Conversion references require observed FX, never annual estimates.
             if fx_series is None:
-                self.logger.warning("⚠️ 无法获取实时汇率数据，启用【年份加权估算模式】")
-                
-                # 历史平均汇率字典 (更精细的年份覆盖)
-                fx_dict = {
-                    2015: 6.23, 2016: 6.65, 2017: 6.75, 2018: 6.60, 
-                    2019: 6.90, 2020: 6.90, 2021: 6.45, 2022: 6.72, 
-                    2023: 7.05, 2024: 7.10, 2025: 7.20, 2026: 7.25
-                }
-                
-                # 向量化生成汇率序列
-                df_domestic['year'] = df_domestic.index.year
-                # 使用 map 映射，缺失值用 7.25 填充
-                fx_values = df_domestic['year'].map(fx_dict).fillna(7.25)
-                fx_series = pd.Series(fx_values.values, index=df_domestic.index)
-           
-                # 清理临时列
-                df_domestic.drop(columns=['year'], inplace=True, errors='ignore')
-                
-                self.logger.info(f"✓ 已生成估算汇率序列: {len(fx_series)} 条记录")
-            
+                raise ValueError("Observed FX is unavailable; annual estimates are not market data")
+
             # 3. 数据对齐与合成
             self.logger.debug("步骤 3: 对齐数据并计算合成价格...")
             
@@ -122,17 +101,14 @@ class DataFetcher:
             # method='ffill' 向前填充，解决节假日不一致问题
             fx_aligned = fx_series.reindex(df_domestic.index, method='ffill')
             # Online bank quotes are commonly expressed per 100 foreign-currency
-            # units, while the built-in annual fallback is already CNY per USD.
+            # units; normalize the actual observed quotation convention.
             if fx_aligned.dropna().median() > 20:
                 fx_aligned = fx_aligned / 100
             
             # 再次检查是否有空值 (如果是早期数据没有 forward fill 的来源)
             if fx_aligned.isnull().any():
-                missing_count = fx_aligned.isnull().sum()
-                self.logger.warning(f"⚠️ 仍有 {missing_count} 天汇率缺失，使用固定值 7.25 填充")
-                fx_aligned = fx_aligned.fillna(7.25)
-            
-            # 常量定义
+                raise ValueError("Observed FX history has insufficient coverage; no fixed-rate substitution")
+
             OUNCE_TO_GRAM = 31.1035
             
             # --- 核心公式修正 (统一所有 OHLC 计算逻辑) ---

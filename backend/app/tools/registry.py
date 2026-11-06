@@ -20,6 +20,7 @@ from .schemas import (
     TechnicalQuery,
     BacktestToolQuery,
     KnowledgeQuery,
+    GoldFactorsQuery,
 )
 from ..rag.service import KnowledgeService
 from ..schemas.backtest import BacktestRequest
@@ -147,6 +148,12 @@ def build_tool_registry(
         ("analyze_portfolio", analyze_portfolio, PortfolioToolQuery),
         ("run_backtest", run_backtest, BacktestToolQuery),
     ]
+    if services.factors is not None:
+        async def analyze_gold_factors(symbol="AU0", market="CN", period="3y", window=126, as_of=None):
+            """Analyze gold's real-yield, broad-dollar (not ICE DXY), USD/CNY and price factors. CN uses AU0; INTL requires GC futures (not XAUUSD spot). Returns observation/availability dates, partial failures and descriptive historical associations, NOT causal attribution, calibrated probabilities or proven trading skill. Latest snapshots cannot stand in for historical vintages. Use for explicit gold-driver or macro-factor analysis; ordinary definitions need no tools."""
+            source = await services.market.history_frame(symbol, market, period)
+            return await services.factors.analyze(source, window, as_of)
+        specs.append(("analyze_gold_factors", analyze_gold_factors, GoldFactorsQuery))
     if knowledge is not None and user_id is not None:
         async def retrieve_financial_knowledge(query: str, top_k: int = 5, document_id: str | None = None) -> dict:
             """Retrieve tenant-scoped document evidence with chunk-level sources. Use for questions about saved/uploaded documents or research notes, not for basic terminology that needs no retrieval."""

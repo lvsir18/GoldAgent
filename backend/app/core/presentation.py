@@ -5,7 +5,7 @@ from ..llm.protocol import has_tool_protocol, strip_tool_protocol, PROTOCOL_NOTI
 TOOL_NAMES = {
     "get_gold_spot_price": "黄金现价", "get_market_history": "历史行情",
     "calculate_technical_indicators": "技术指标", "search_financial_news": "财经新闻",
-    "forecast_gold_price": "价格预测", "analyze_portfolio": "持仓分析",
+    "forecast_gold_price": "价格预测", "analyze_portfolio": "持仓分析", "analyze_gold_factors": "黄金因子分析",
     "run_backtest": "策略回测", "retrieve_financial_knowledge": "知识库资料",
 }
 

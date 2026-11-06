@@ -17,6 +17,7 @@ from ..services.portfolio import PortfolioService
 from ..services.technical import TechnicalAnalysisService
 from ..services.backtest import BacktestService
 from ..services.reports import ReportService
+from ..services.gold_factors import GoldFactorService
 
 
 @dataclass(slots=True)
@@ -29,6 +30,7 @@ class ServiceContainer:
     portfolio: PortfolioService
     backtest: BacktestService
     reports: ReportService
+    factors: GoldFactorService | None = None
 
 
 @lru_cache(maxsize=1)
@@ -52,4 +54,5 @@ def build_container(settings: AppSettings | None = None) -> ServiceContainer:
         portfolio=PortfolioService(),
         backtest=BacktestService(),
         reports=ReportService(),
+        factors=GoldFactorService(),
     )

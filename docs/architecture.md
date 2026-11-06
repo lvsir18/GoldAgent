@@ -70,6 +70,7 @@ FastAPI 为每次请求构建可用工具集合，并把工具描述与 Pydantic
 | `get_gold_spot_price` | 最新黄金价格与来源、新鲜度 | “AU0 现在多少钱？” |
 | `get_market_history` | 有界 OHLCV 历史数据 | “最近三个月走势如何？” |
 | `calculate_technical_indicators` | MA、RSI、MACD、ATR、支撑阻力 | “当前技术面偏多还是偏空？” |
+| `analyze_gold_factors` | 实际利率、广义美元和汇率，区分快照与历史可用版本 | “黄金的宏观因素有哪些实际数据支持？” |
 | `search_financial_news` | Tavily 实时金融新闻 | “最近哪些消息影响黄金？” |
 | `forecast_gold_price` | 基线、可选本地预训练模型和共同窗口对比，明确区分历史误差与未来价格 | “比较未来五个日线步数的预测模型” |
 | `analyze_portfolio` | 持仓 PnL、盈亏平衡与风险信息 | “我的积存金持仓盈亏多少？” |
@@ -79,6 +80,8 @@ FastAPI 为每次请求构建可用工具集合，并把工具描述与 Pydantic
 因此，右侧 Agent Activity 不应该每次显示相同工具：工具事实取决于模型针对当前问题产生的 tool calls。没有工具调用时，表示模型认为可以直接回答；需要实时事实却未调用工具，则可通过 Agent eval 数据集继续优化工具描述、Prompt 或模型能力。
 
 预测服务通过本地 Provider 按需启动 Kronos / Chronos 推理进程，固定权重、限制并发、超时终止，不扩展为多 Agent。页面和原预测工具复用相同清洗、窗口、指标和 JSON 持久化。完整设计、冷启动与内存取舍、已知日历限制见 [预测模型说明](FORECAST_MODELS.md)；模型比较是预测误差评估，不是交易收益回测。
+
+黄金因子通过独立 GC 行情及 FRED/ALFRED Provider 进入共享 `GoldFactorService`，API、Agent 工具和技术分析页复用该服务。当前快照没有历史可用性证明，不能回填过去。离线 `QuantEvaluationService` 比较价格不变、价格 Ridge 与宏观 Ridge，按时间切分并保护最终区间；尚未据此替换线上默认预测。来源、时间约定、成本参考实验与真实验证边界见 [黄金因子研究](GOLD_FACTOR_RESEARCH.md)。
 
 ## 5. Chat 请求与 SSE 事件链路
 

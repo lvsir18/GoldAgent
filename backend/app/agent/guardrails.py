@@ -27,6 +27,11 @@ def verify_tool_results(tool_results: list[dict[str, Any]]) -> dict[str, Any]:
                 issues.append(f"{tool_name(result.get('tool'))}为换算参考行情，不是直接交易报价")
         if result.get("error"):
             issues.append(f"{tool_name(result.get('tool'))}暂时获取失败，相关结论可能不完整，请稍后重试")
+        if result.get("tool") == "analyze_gold_factors" and isinstance(payload, dict):
+            if payload.get("status") != "completed":
+                issues.append("黄金因子资料或历史版本不完整，不能据此声称完成全部因子检验")
+            if "LATEST_REVISIONS_NOT_HISTORICAL_VINTAGES" in payload.get("warnings", []):
+                issues.append("宏观快照不能证明历史时点已知；尚无严格样本外效果结论")
     return {"passed": not any(result.get("error") for result in tool_results), "issues": list(dict.fromkeys(issues)), "sources": sources}
 
 

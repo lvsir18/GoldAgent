@@ -58,7 +58,7 @@ GoldAgent 将这些问题拆成一套可落地的工程方案：
 | 维度 | 已实现内容 |
 |---|---|
 | Agent | LangGraph 循环编排、自动工具选择、最大步数、超时重试、结果核验、金融护栏、Checkpointer |
-| 工具 | **8 个**类型化工具：现价、历史行情、技术指标、新闻、预测、持仓、回测、知识库 |
+| 工具 | 最多 **9 个**类型化工具：现价、历史行情、技术指标、黄金因子、新闻、预测、持仓、回测、知识库（按用户注册） |
 | 产品 | Dashboard、Market Analysis、Agent Chat、Forecast、Backtest、Portfolio、News、Knowledge、Reports、Research Tasks、Settings |
 | API | FastAPI 路由覆盖认证、会话、市场、Agent、资产与知识库 |
 | 质量 | **63 条 / 12 类** Agent 评测场景，离线工作流回归 + 真实模型测评，pytest / Vitest / Playwright / GitHub Actions |
@@ -125,6 +125,7 @@ sequenceDiagram
 
 - 技术分析：MA、RSI、MACD、ATR、波动率、趋势、支撑位与阻力位。
 - 预测：线性、移动平均、指数平滑与价格不变基准；可选本地 Kronos-mini / Chronos-Bolt Tiny，页面与 Agent 共用固定窗口对比、历史误差和失败状态。新模型默认关闭，当前 AU0 实测尚未击败价格不变基准，见 [接入与面试说明](docs/FORECAST_MODELS.md)、[真实模型对比](docs/FORECAST_BENCHMARK.md)。
+- 黄金因子：独立 GC 期货参考、实际利率、广义美元指数（非 ICE DXY）和人民币汇率；区分当前快照与历史版本，API / Agent / 页面共用服务。严格研究需配置 FRED 访问；首轮 GC/AU0 真实评测中宏观 Ridge 尚未胜过价格不变基准，不替换默认预测，见 [研究协议](docs/GOLD_FACTOR_RESEARCH.md)及[真实结果](docs/GOLD_FACTOR_BENCHMARK.md)。
 - 回测：信号执行使用 `shift(1)` 防止前视偏差，计入交易成本，并输出基准收益、最大回撤、夏普率、换手率与交易明细。
 - 持仓：市值、盈亏、盈亏率、盈亏平衡点和计划加仓后的成本变化均由服务层计算。
 
@@ -173,7 +174,7 @@ flowchart LR
 | 层 | 技术 | 在项目中的体现 |
 |---|---|---|
 | Agent Runtime | LangGraph、LangChain Core | `backend/app/agent/graph.py` 状态图、循环工具调用、核验与护栏节点 |
-| Tool Calling | StructuredTool、Pydantic | `backend/app/tools/` 中的 8 个类型化工具与输入约束 |
+| Tool Calling | StructuredTool、Pydantic | `backend/app/tools/` 中最多 9 个类型化工具与输入约束 |
 | LLM Adapter | OpenAI-compatible API、httpx | `backend/app/llm/` 统一 MiMo/OpenAI-compatible 请求与 Tool Call 解析 |
 | Backend | Python 3.12、FastAPI、Pydantic v2 | 异步 `/api/v1`、依赖注入、SSE、错误模型与 OpenAPI |
 | Data & Quant | pandas、NumPy、pandas-ta、AkShare | `services/technical.py`、`forecast.py`、`backtest.py`、行情 Provider |
@@ -271,6 +272,7 @@ JWT_SECRET_KEY=replace-in-production
 |---|---|---|
 | `MIMO_API_KEY` 或兼容模型 Key | 是 | Agent 规划与回答生成 |
 | `TAVILY_API_KEY` | 新闻功能需要 | 实时金融新闻搜索 |
+| `FRED_API_KEY` | 严格宏观历史评测需要 | 缺省仅展示当前宏观快照，不能回填历史 |
 | `JWT_SECRET_KEY` | 生产必需 | JWT 签名，部署时必须替换 |
 | `DATABASE_URL` | Compose 自动配置 | 本地可用 SQLite，生产使用 PostgreSQL |
 | `EMBEDDING_*` | 生产语义检索需要 | Demo 默认使用明确标记的 local hash embedding |
@@ -282,7 +284,7 @@ JWT_SECRET_KEY=replace-in-production
 | Domain | Endpoints |
 |---|---|
 | Auth | `POST /auth/register`、`/login`、`/refresh`、`/logout` |
-| Market | `GET /market/summary`、`/history`、`/indicators` |
+| Market | `GET /market/summary`、`/history`、`/indicators`、`/factors` |
 | Agent | `POST /chat/stream`、`GET /agent/runs/{id}/tools` |
 | Sessions | 创建、重命名、消息历史、删除 |
 | Research | Forecast、Backtest、Portfolio、News、Reports |
@@ -315,6 +317,8 @@ python -m evals.runners.compare baseline.json candidate.json
 ```
 
 评测检查工具选择与顺序、真实参数 Schema、计算数值、引用来源与时间、故障降级、协议泄漏、金融安全规则及延迟与 Token。离线回放验证工具链，**不能代表模型能力**；真实模型需要显式 `--engine model --allow-paid`，使用合成上下文并限制预算。费用未知时标记 N/A，不猜测定价。详见[运行说明](evals/README.md)、[首轮测评](docs/AGENT_EVALUATION.md)与[评测驱动优化及同题对比](docs/AGENT_OPTIMIZATION.md)。
+
+另有 [同证据 LLM / 通用 Agent / GoldAgent 对照](docs/AGENT_COMPARISON.md)，按最终回答评分，不奖励内部工具或图结构。MiMo 的 8 道合成开发题真实试测中，统一修正评分误判后三组均 8/8；人工盲审仍待完成，不能宣称已优于普通 Agent 或 LLM。
 
 ## 关键工程取舍
 

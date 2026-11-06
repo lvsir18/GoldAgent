@@ -13,6 +13,7 @@ from src.data_fetcher import DataFetcher
 
 from ...schemas.common import SourceMetadata
 from .base import ProviderFrame, ProviderQuote
+from .sina_international import SinaInternationalProvider
 
 
 class LegacyAkShareProvider:
@@ -25,6 +26,8 @@ class LegacyAkShareProvider:
 
     async def get_history(self, symbol: str, market: str, period: str) -> ProviderFrame:
         normalized_market = market.upper()
+        if normalized_market == "INTL":
+            return await SinaInternationalProvider().get_history(symbol, normalized_market, period)
         if normalized_market == "CN":
             frame = await asyncio.to_thread(self.fetcher.fetch_domestic_gold, symbol, period)
             source_type = "direct"
@@ -32,11 +35,7 @@ class LegacyAkShareProvider:
             source = "AkShare/Sina Futures"
             is_derived = False
         else:
-            frame = await asyncio.to_thread(self.fetcher.fetch_international_gold, symbol, period)
-            source_type = "derived"
-            currency = "USD/oz"
-            source = "Derived from AkShare AU0 and USD/CNY"
-            is_derived = True
+            raise ValueError("Unsupported market")
         if frame.empty:
             raise ValueError("Provider returned an empty market series")
         metadata = SourceMetadata(
@@ -49,6 +48,8 @@ class LegacyAkShareProvider:
             market=normalized_market,
             symbol=symbol,
             reference="akshare",
+            instrument_type="futures_continuous", timezone="Asia/Shanghai",
+            limitations=["VENDOR_CONTINUOUS_ROLL_UNKNOWN", "TRADING_DATE_LABEL_NOT_QUOTE_TIME"],
         )
         return ProviderFrame(frame=frame, metadata=metadata)
 

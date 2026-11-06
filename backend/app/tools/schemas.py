@@ -1,6 +1,7 @@
 """Pydantic input schemas for Agent-visible tools."""
 
 from typing import Literal
+from datetime import datetime
 
 from pydantic import BaseModel, Field
 from ..core.market_period import MarketPeriod
@@ -8,7 +9,7 @@ from ..schemas.forecast import ForecastModelName
 
 
 class MarketQuery(BaseModel):
-    symbol: str = Field(default="AU0", min_length=1, max_length=20)
+    symbol: str = Field(default="AU0", min_length=1, max_length=20, description="CN: AU0 gold futures reference. INTL: GC independent overseas gold futures; not AU0 or XAUUSD spot.")
     market: Literal["CN", "INTL"] = "CN"
     period: MarketPeriod = Field(default="3y", pattern=r"^([1-9]\d*(y|mo|w|d)|all)$", description="Daily-history lookback: 30d=30 calendar days, 2w=2 weeks, 1mo=1 month, 3y=3 years, all=all available history. Legacy 1m is accepted as one month, not one minute.")
 
@@ -19,6 +20,11 @@ class MarketHistoryQuery(MarketQuery):
 
 class TechnicalQuery(MarketQuery):
     pass
+
+
+class GoldFactorsQuery(MarketQuery):
+    window: int = Field(default=126, ge=60, le=756)
+    as_of: datetime | None = Field(default=None, description="Timezone-aware decision timestamp. Historical analysis may only use macro versions available by this time.")
 
 
 class NewsQuery(BaseModel):

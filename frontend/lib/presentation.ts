@@ -34,6 +34,7 @@ const tools: Record<string, [string, string]> = {
   calculate_technical_indicators: ["计算技术指标", "Technical indicators"],
   search_financial_news: ["搜索财经新闻", "Financial news"],
   forecast_gold_price: ["黄金价格预测", "Gold forecast"],
+  analyze_gold_factors: ["黄金因子分析", "Gold factor analysis"],
   analyze_portfolio: ["投资组合分析", "Portfolio analysis"],
   run_backtest: ["运行策略回测", "Strategy backtest"],
   retrieve_financial_knowledge: ["查阅知识库", "Knowledge lookup"],

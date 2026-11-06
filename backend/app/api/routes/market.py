@@ -1,10 +1,22 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
+from datetime import datetime
 
 from ..dependencies import get_services
 from ...core.container import ServiceContainer
 from ...core.market_period import MarketPeriod
 
 router = APIRouter(prefix="/market", tags=["market"])
+
+
+@router.get("/factors")
+async def factors(symbol: str = "AU0", market: str = "CN", period: MarketPeriod = "3y",
+                  window: int = Query(default=126, ge=60, le=756), as_of: datetime | None = None,
+                  services: ServiceContainer = Depends(get_services)):
+    if services.factors is None:
+        raise HTTPException(503, "Gold factor analysis is unavailable")
+    source = await services.market.history_frame(symbol, market, period)
+    result = await services.factors.analyze(source, window, as_of)
+    return {"success": True, "data": result, "meta": {}}
 
 
 @router.get("/summary")

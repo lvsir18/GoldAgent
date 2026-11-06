@@ -23,6 +23,12 @@ class SourceMetadata(BaseModel):
     market: str
     symbol: str
     reference: str | None = None
+    instrument_type: str | None = None
+    timezone: str | None = None
+    data_sha256: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+    raw_rows: int | None = None
+    dropped_rows: int = 0
 
 
 class ApiError(BaseModel):
