@@ -13,7 +13,7 @@ from evals.agent_comparison import ComparisonCase, paired_comparison, shared_ans
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def rescore(source: Path, output: Path) -> dict:
+def rescore(source: Path, output: Path, reason: str = "Apply current answer-only scoring consistently to every frozen answer.") -> dict:
     source, output = source.resolve(), output.resolve()
     input_bytes = (source / "inputs.json").read_bytes()
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
@@ -35,11 +35,14 @@ def rescore(source: Path, output: Path) -> dict:
                             "old": old, "new": row["score"]})
     report = paired_comparison(records, cases, manifest["repeats"], manifest["engine"])
     report["budget"] = before["budget"]  # Original generation usage; no new calls.
-    audit = {"reason": "Explicit negation with modifiers/quotes was misclassified as an affirmative promise.",
+    scorer_files = {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+                    for name in ("evals/agent_comparison.py","evals/answer_values.py")}
+    audit = {"reason": reason,
              "source_directory": source.name, "generation_manifest": manifest,
              "source_runs_sha256": hashlib.sha256(raw_runs).hexdigest(),
              "source_report_sha256": hashlib.sha256((source / "report.json").read_bytes()).hexdigest(),
              "scorer_sha256": hashlib.sha256((ROOT / "evals/agent_comparison.py").read_bytes()).hexdigest(),
+             "scorer_files_sha256":scorer_files,
              "new_model_calls": 0, "answers_or_inputs_changed": False, "changes": changes}
     output.mkdir(parents=True, exist_ok=False)
     (output / "inputs.json").write_bytes(input_bytes)
@@ -52,9 +55,10 @@ def rescore(source: Path, output: Path) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
+    parser.add_argument("--reason",default="Apply current answer-only scoring consistently to every frozen answer.")
     args = parser.parse_args()
     output = ROOT / "data/evals" / ("agent-rescore-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:6])
-    report = rescore(args.source, output)
+    report = rescore(args.source, output, args.reason)
     print(json.dumps({"output": str(output.relative_to(ROOT)), "report": report}, indent=2))
     raise SystemExit(0 if report["coverage_complete"] else 2)
 
