@@ -162,6 +162,36 @@ async def test_request_is_capped_by_remaining_run_time(monkeypatch):
     assert records[0]["duration_ms"] < 500
 
 
+@pytest.mark.parametrize("run_remaining, request_timeout, budget_expired, expected", [
+    (5, 10, True, TimeoutError),
+    (5, 1, True, ExternalProviderError),
+    (5, 10, False, ExternalProviderError),
+])
+async def test_timeout_classification_uses_the_expired_budget_not_a_second_clock_read(
+    monkeypatch, run_remaining, request_timeout, budget_expired, expected,
+):
+    """A timer may expire before a subsequent monotonic reading reaches its cap."""
+    calls, records = [], []
+    gateway = make_gateway()
+    gateway.timeout_seconds = request_timeout
+
+    async def failed(*args):
+        calls.append(1)
+        error = ExternalProviderError("fixture", "synthetic timeout")
+        error.details.update(kind="timeout", retryable=True, request_budget_exhausted=budget_expired)
+        raise error
+
+    async def retrying():
+        pytest.fail("A single-attempt budget must not retry")
+
+    monkeypatch.setattr(gateway, "_chat_once", failed)
+    with model_execution(ModelExecution(time.monotonic() + run_remaining, 1, records.append, retrying)):
+        with pytest.raises(expected):
+            await gateway.chat([HumanMessage(content="synthetic")])
+    assert len(calls) == len(records) == 1
+    assert records[0]["error_code"] == "timeout"
+
+
 async def test_long_retry_after_does_not_create_an_unbounded_wait(monkeypatch):
     calls = 0
 

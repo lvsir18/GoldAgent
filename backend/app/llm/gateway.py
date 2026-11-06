@@ -150,6 +150,7 @@ class OpenAICompatibleGateway(LLMGateway):
             remaining = execution.deadline - time.monotonic() if execution else self.timeout_seconds
             if remaining <= 0:
                 raise TimeoutError("Agent run deadline exhausted before model request")
+            run_limits_request = execution is not None and remaining <= self.timeout_seconds
             started = time.perf_counter()
             record = {"attempt": attempt + 1, "status": "completed", "error_code": None}
             try:
@@ -159,7 +160,10 @@ class OpenAICompatibleGateway(LLMGateway):
             except ExternalProviderError as exc:
                 details = exc.details or {}
                 record.update(status="failed", error_code=details.get("kind"), http_status=details.get("http_status"))
-                if execution and details.get("kind") == "timeout" and time.monotonic() >= execution.deadline:
+                if execution and details.get("kind") == "timeout" and (
+                    time.monotonic() >= execution.deadline
+                    or (run_limits_request and details.get("request_budget_exhausted"))
+                ):
                     raise TimeoutError("Agent run deadline exhausted during model request") from exc
                 delay = max(RETRY_DELAY_SECONDS, details.get("retry_after_seconds", 0))
                 # Leave a useful retry window, rather than starting a request as
@@ -187,8 +191,9 @@ class OpenAICompatibleGateway(LLMGateway):
         timeout_seconds: float,
     ) -> ChatResponse:
         started = time.perf_counter()
+        timeout_scope = asyncio.timeout(timeout_seconds)
         try:
-            async with asyncio.timeout(timeout_seconds):
+            async with timeout_scope:
                 async with self._http_client() as client:
                     response = await client.post(
                         f"{self.base_url}/chat/completions",
@@ -201,7 +206,10 @@ class OpenAICompatibleGateway(LLMGateway):
                 self.provider,
                 f"LLM request exceeded the {timeout_seconds:g}s total timeout",
             )
-            error.details.update(kind="timeout", retryable=True)
+            # Timer resolution can make the scope expire slightly before a
+            # second clock read reaches the same deadline. Preserve which
+            # budget actually expired; early transport timeouts stay distinct.
+            error.details.update(kind="timeout", retryable=True, request_budget_exhausted=timeout_scope.expired())
             raise error from exc
         except httpx.HTTPError as exc:
             error = ExternalProviderError(self.provider, f"LLM request failed: {type(exc).__name__}")
