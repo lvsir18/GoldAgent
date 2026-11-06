@@ -8,6 +8,11 @@ RUN addgroup --system goldagent && adduser --system --ingroup goldagent goldagen
 
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --requirement requirements.lock
+ARG INSTALL_FORECAST_MODELS=false
+COPY requirements-forecast.txt ./
+RUN if [ "$INSTALL_FORECAST_MODELS" = "true" ]; then \
+    pip install --no-cache-dir torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -r requirements-forecast.txt; fi
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY backend ./backend

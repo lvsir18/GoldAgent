@@ -91,11 +91,11 @@ def build_tool_registry(
 
     async def forecast_gold_price(
         symbol: str = "AU0", market: str = "CN", period: str = "3y",
-        horizon: int = 5, model: str = "exponential", lookback: int | None = None,
+        horizon: int = 5, model: str = "exponential", lookback: int | None = None, compare: bool = False,
     ) -> dict:
-        """Run a baseline gold forecast. Already includes current price and historical error metrics; MAE/RMSE are NOT future price bounds or confidence intervals."""
+        """Forecast gold with baselines or optional local kronos-mini / chronos-bolt-tiny. Set compare=true for the same-window model comparison including last-price naive. Includes current reference price; historical MAE/RMSE are NOT future bounds or confidence intervals. Missing models fail explicitly; small-sample accuracy is not a profit guarantee."""
         provider_frame = await services.market.history_frame(symbol, market, period)
-        request = ForecastRequest(symbol=symbol, horizon=horizon, model=model, lookback=lookback)
+        request = ForecastRequest(symbol=symbol, horizon=horizon, model=model, lookback=lookback, compare=compare)
         result = await asyncio.to_thread(services.forecast.evaluated_forecast, provider_frame.frame, provider_frame.metadata, request)
         return {**result.model_dump(mode="json"), "interpretation": {
             "confidence_interval_available": False,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import asyncio
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -44,6 +45,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                 app.state.checkpointer = checkpointer
                 yield
         finally:
+            await asyncio.to_thread(app.state.services.forecast.close)
             await app.state.database.dispose()
 
     app = FastAPI(title="GoldAgent API", version="1.0.0", lifespan=lifespan)

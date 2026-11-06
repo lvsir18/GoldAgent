@@ -60,7 +60,7 @@ GoldAgent 将这些问题拆成一套可落地的工程方案：
 | Agent | LangGraph 循环编排、自动工具选择、最大步数、超时重试、结果核验、金融护栏、Checkpointer |
 | 工具 | **8 个**类型化工具：现价、历史行情、技术指标、新闻、预测、持仓、回测、知识库 |
 | 产品 | Dashboard、Market Analysis、Agent Chat、Forecast、Backtest、Portfolio、News、Knowledge、Reports、Research Tasks、Settings |
-| API | **49 个** FastAPI 路由，覆盖认证、会话、市场、Agent、资产与知识库 |
+| API | FastAPI 路由覆盖认证、会话、市场、Agent、资产与知识库 |
 | 质量 | **63 条 / 12 类** Agent 评测场景，离线工作流回归 + 真实模型测评，pytest / Vitest / Playwright / GitHub Actions |
 | 交付 | Python 3.12、Node.js 22、PostgreSQL 16 + pgvector、Docker Compose |
 
@@ -124,7 +124,7 @@ sequenceDiagram
 ### 3. 确定性金融计算
 
 - 技术分析：MA、RSI、MACD、ATR、波动率、趋势、支撑位与阻力位。
-- 预测：线性、指数平滑等基线模型，并提供 Walk-forward 评估指标。
+- 预测：线性、移动平均、指数平滑与价格不变基准；可选本地 Kronos-mini / Chronos-Bolt Tiny，页面与 Agent 共用固定窗口对比、历史误差和失败状态。新模型默认关闭，当前 AU0 实测尚未击败价格不变基准，见 [接入与面试说明](docs/FORECAST_MODELS.md)、[真实模型对比](docs/FORECAST_BENCHMARK.md)。
 - 回测：信号执行使用 `shift(1)` 防止前视偏差，计入交易成本，并输出基准收益、最大回撤、夏普率、换手率与交易明细。
 - 持仓：市值、盈亏、盈亏率、盈亏平衡点和计划加仓后的成本变化均由服务层计算。
 

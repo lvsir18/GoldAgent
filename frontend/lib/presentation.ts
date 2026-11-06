@@ -6,6 +6,10 @@ export function userError(error: unknown, text: Translate): string {
   const code = typeof error === "string" ? error : value?.code;
   const message = typeof error === "string" ? error : value?.message ?? "";
   const status = value?.status ?? Number(message.match(/HTTP (\d{3})/)?.[1]);
+  if (code === "FORECAST_MODEL_UNAVAILABLE") return text("此预测模型尚未启用或安装完成，请选择其他模型或联系维护者。", "This forecast model is not enabled or installed. Choose another model or contact the maintainer.");
+  if (code === "FORECAST_TIMEOUT" || code === "FORECAST_BUSY") return text("本地预测模型计算超时或繁忙，请稍后重试。", "Local forecasting timed out or is busy. Retry later.");
+  if (code === "FORECAST_INFERENCE_FAILED") return text("预测模型未能生成有效结果，请选择其他模型或稍后重试。", "The forecast model did not produce a valid result. Choose another model or retry later.");
+  if (code === "FORECAST_INVALID_DATA") return text("预测需要完整有效的日线和足够的历史样本，请调整范围或检查行情。", "Forecasting requires valid daily observations and sufficient history. Adjust the range or check market data.");
   if (code === "MODEL_TIMEOUT") return text("模型响应超时，本次研究未完成。会话记录已保留，可以稍后重试。", "The model timed out and this research is incomplete. Your conversation is saved; retry later.");
   if (code === "AGENT_RUN_TIMEOUT") return text("本次研究超过时间限制，尚未完成。会话记录已保留，请缩小问题范围后重试。", "Research exceeded its time limit and is incomplete. Your conversation is saved; narrow the question and retry.");
   if (code === "MODEL_UNAVAILABLE") return text("模型服务暂时不可用，本次研究未完成。会话记录已保留，请稍后重试。", "The model service is temporarily unavailable and this research is incomplete. Your conversation is saved; retry later.");

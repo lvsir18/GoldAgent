@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 from ..core.market_period import MarketPeriod
+from ..schemas.forecast import ForecastModelName
 
 
 class MarketQuery(BaseModel):
@@ -27,8 +28,9 @@ class NewsQuery(BaseModel):
 
 class ForecastToolQuery(MarketQuery):
     horizon: int = Field(default=5, ge=1, le=30)
-    model: Literal["linear", "ma", "exponential"] = "exponential"
+    model: ForecastModelName = "exponential"
     lookback: int | None = Field(default=None, ge=20, le=5000)
+    compare: bool = Field(default=False, description="Compare all installed candidates on identical bounded historical windows. Missing models are reported explicitly; no automatic winner or trading signal.")
 
 
 class PortfolioToolQuery(BaseModel):

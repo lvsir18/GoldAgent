@@ -82,6 +82,14 @@ class ForecastSettings(FlexibleModel):
     method: Literal["linear", "ma", "exponential"] = "exponential"
     ma_window: int = Field(default=5, ge=2, le=365)
     exponential_alpha: float = Field(default=0.3, gt=0, le=1)
+    pretrained_enabled: bool = False
+    model_dir: str = "data/models"
+    inference_timeout_seconds: int = Field(default=20, ge=1, le=120)
+    cpu_threads: int = Field(default=2, ge=1, le=16)
+    kronos_samples: int = Field(default=3, ge=1, le=10)
+    seed: int = 42
+    neural_lookback: int = Field(default=256, ge=30, le=512)
+    comparison_windows: int = Field(default=4, ge=1, le=12)
 
 
 class TavilySettings(FlexibleModel):

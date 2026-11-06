@@ -44,7 +44,7 @@ The hard part of a financial Agent is not generating market commentary. It is bu
 |---|---|
 | Agent | LangGraph loop, autonomous typed-tool selection, retries, timeouts, verification, guardrails, checkpoints |
 | Tools | **8** tools for price, history, indicators, news, forecast, portfolio, backtest and knowledge |
-| API | **49** FastAPI routes |
+| API | FastAPI routes for authentication, sessions, market data, Agent runs and research assets |
 | Quality | **63 scenarios / 12 categories**, offline workflow regression and opt-in real-model evaluation; pytest, Vitest, Playwright and CI |
 | Product | Dashboard, Analysis, Agent Chat, Forecast, Backtest, Portfolio, News, Knowledge and Reports |
 
@@ -86,7 +86,7 @@ flowchart LR
 
 - **Agent runtime:** LangGraph state graph with iterative tool execution, source verification and a financial guardrail stage.
 - **Backend:** Python 3.12, FastAPI, Pydantic v2, async httpx and provider-neutral OpenAI-compatible LLM adapters.
-- **Quant:** pandas, NumPy, pandas-ta, walk-forward forecast evaluation, and no-look-ahead backtests with transaction costs.
+- **Quant:** pandas, NumPy, pandas-ta, walk-forward evaluation and cost-aware backtests. Optional local Kronos-mini / Chronos-Bolt Tiny share a comparison service with the Agent and forecast page, including an unchanged-price baseline. Disabled by default; current AU0 results do not beat that baseline. See [setup and design](docs/FORECAST_MODELS.md) and [measured comparison](docs/FORECAST_BENCHMARK.md) (Chinese).
 - **Persistence:** SQLAlchemy 2 Async, Alembic, PostgreSQL 16 and pgvector; SQLite is explicitly demo-only.
 - **RAG:** document parsing, chunking, embedding and user-scoped retrieval.
 - **Frontend:** Next.js 15, React 19, TypeScript, Tailwind, TanStack Query, Zustand, ECharts and SSE Agent Activity.

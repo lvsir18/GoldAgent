@@ -1,8 +1,9 @@
 import { apiClient } from "./client";
 
 export const forecastApi = {
+  models: () => apiClient<{name:string;kind:string;status:string}[]>("/forecasts/models"),
   list: () => apiClient<any[]>("/forecasts"),
-  create: (body: { symbol: string; horizon: number; model: string; lookback?: number }) => apiClient<any>("/forecasts", { method: "POST", body: JSON.stringify(body) }),
+  create: (body: { symbol: string; horizon: number; model: string; lookback?: number; compare?: boolean }) => apiClient<any>("/forecasts", { method: "POST", body: JSON.stringify(body) }),
   get: (id: string) => apiClient<any>(`/forecasts/${id}`),
 };
 export const backtestApi = {

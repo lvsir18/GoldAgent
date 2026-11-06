@@ -11,6 +11,11 @@ from ...schemas.forecast import ForecastRequest
 router = APIRouter(prefix="/forecasts", tags=["forecasts"])
 
 
+@router.get("/models")
+async def forecast_models(services: ServiceContainer = Depends(get_services), user_id: str = Depends(get_current_user_id)):
+    return {"success": True, "data": services.forecast.model_catalog(), "meta": {}}
+
+
 @router.post("")
 async def create_forecast(
     body: ForecastRequest,

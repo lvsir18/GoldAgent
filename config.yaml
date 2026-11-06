@@ -133,6 +133,15 @@ tavily:
   max_results: 10
 
 forecast:
+  # Optional local models; install dependencies and run forecast_setup before enabling.
+  pretrained_enabled: false
+  model_dir: "data/models"
+  inference_timeout_seconds: 20
+  cpu_threads: 2
+  kronos_samples: 3
+  seed: 42
+  neural_lookback: 256
+  comparison_windows: 4
   periods: 3
   method: "exponential"
   confidence_threshold: 0.5

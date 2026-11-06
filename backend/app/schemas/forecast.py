@@ -7,12 +7,15 @@ from pydantic import BaseModel, Field
 
 from .common import SourceMetadata
 
+ForecastModelName = Literal["linear", "ma", "exponential", "naive", "kronos-mini", "chronos-bolt-tiny"]
+
 
 class ForecastRequest(BaseModel):
     symbol: str = "AU0"
     horizon: int = Field(default=5, ge=1, le=30)
-    model: Literal["linear", "ma", "exponential"] = "exponential"
+    model: ForecastModelName = "exponential"
     lookback: int | None = Field(default=None, ge=20, le=5000)
+    compare: bool = False
 
 
 class ForecastMetrics(BaseModel):
@@ -40,4 +43,7 @@ class ForecastResult(BaseModel):
     metrics: ForecastMetrics = Field(default_factory=ForecastMetrics)
     disclaimer: str = "Forecast is a model estimate, not a guaranteed future price."
     metadata: SourceMetadata
+    model_info: dict = Field(default_factory=dict)
+    comparison: dict | None = None
+    warnings: list[str] = Field(default_factory=list)
 

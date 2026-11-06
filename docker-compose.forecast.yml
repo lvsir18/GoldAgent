@@ -1,0 +1,9 @@
+# Opt-in override: see docs/FORECAST_MODELS.md. Weights remain on the host.
+services:
+  backend:
+    build:
+      args:
+        INSTALL_FORECAST_MODELS: "true"
+    volumes:
+      - ./data/models:/app/data/models:ro
+      - ./config.yaml:/app/config.yaml:ro
