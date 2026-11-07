@@ -322,6 +322,8 @@ python -m evals.runners.compare baseline.json candidate.json
 
 [高难度8题试测](docs/AGENT_CHALLENGES.md)中，LLM / 通用 Agent / GoldAgent 分别通过5 / 5 / 4题。[后续优化与真实复测](docs/AGENT_CHALLENGE_OPTIMIZATION.md)的首版为5 / 3 / 2题，出现参数调用回归；第二版改用三个直接传参的工具，本轮三组全部完成8题，严格通过4 / 6 / 3题。GoldAgent的新计算工具5次调用全部成功，但标签、引用及生成公式仍有问题，尚不能宣称整体优于基准；两版均未部署。
 
+后续加入[有界答案核验](docs/ANSWER_VERIFICATION.md)：检查有限数值等式和可对应的工具值，在原预算内纠正明确矛盾，并修复Chat结果整理及异常终态。该候选已通过离线回归，尚未真实模型复测，不作为新的模型成绩。
+
 ## 关键工程取舍
 
 | 取舍 | 原因 |

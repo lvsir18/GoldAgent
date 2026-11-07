@@ -16,6 +16,19 @@ def test_answer_scoring_does_not_reward_native_tools_or_graph_structure():
     assert not shared_answer_score(case,"盈亏1000","incomplete")["passed"]
 
 
+async def test_comparison_retains_rejected_public_draft_without_reasoning_content():
+    case=ComparisonCase(id='answer-review',category='test',query='synthetic')
+    class Gateway:
+        calls=0
+        async def chat(self,*args,**kwargs):
+            self.calls+=1
+            return ChatResponse(content='2*3=5' if self.calls==1 else '2*3=6',reasoning_content='PRIVATE_REASONING_CANARY')
+    row=await run_arm(case,AppSettings(agent={'max_steps':3}),Gateway(),{},'goldagent',1)
+    assert row['status']=='completed'
+    assert row['answer_drafts']==[{'stage':'initial','content':'2*3=5'},{'stage':'corrected','content':'2*3=6'}]
+    assert 'PRIVATE_REASONING_CANARY' not in json.dumps(row)
+
+
 @pytest.mark.parametrize("arm",ARMS)
 async def test_comparison_preserves_bounded_phase_and_termination_metadata(arm):
     case=ComparisonCase(id="termination",category="test",query="synthetic")

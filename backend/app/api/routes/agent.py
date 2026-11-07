@@ -97,6 +97,8 @@ async def _save_run_failure(
         run = await repository.get(run_id)
         if run:
             diagnostics = diagnostics or {}
+            if diagnostics.get("stage")=="save_result":
+                diagnostics={**diagnostics,"termination_reason":"cancelled" if status=="cancelled" else "request_or_runtime_error"}
             attempts = diagnostics.get("model_attempts", [])
             run.state = {**(run.state or {}),
                 "error_code": "AGENT_RUN_CANCELLED" if status == "cancelled" else public_run_failure(exc)[0],
@@ -108,6 +110,7 @@ async def _save_run_failure(
                     "usage_complete": False,
                     "termination_reason": diagnostics.get("termination_reason"),
                     "synthesis_reason": diagnostics.get("synthesis_reason"),
+                    "answer_consistency": diagnostics.get("answer_consistency"),
                 },
             }
         await repository.save_failure(run_id, detail, status)
@@ -155,6 +158,40 @@ async def _run(
             history=history,
             max_steps=settings.agent.max_steps,
         )
+        if hasattr(runtime,"diagnostics"):
+            runtime.diagnostics["stage"]="save_result"
+        model_attempts = getattr(runtime, "diagnostics", {}).get("model_attempts", [])
+        serializable = {
+            "run_id": run_id, "session_id": session_item.id, "status": state.get("status"),
+            "final_answer": state.get("final_answer"), "verification": state.get("verification_result"),
+            "tool_results": state.get("tool_results", []),
+            "mode": body.mode,
+            "question": body.message,
+            "evidence": research_evidence(state.get("tool_results", [])),
+            "metrics": {
+                "model": settings.agent.model, "provider": settings.agent.provider,
+                "llm_calls": state.get("current_step", 0), "tool_calls": len(state.get("tool_results", [])),
+                "usage": state.get("usage", {}), "duration_ms": round((time.perf_counter() - started) * 1000),
+                "phases": state.get("performance", []),
+                "termination_reason": state.get("termination_reason"), "synthesis_reason": state.get("synthesis_reason"),
+                "answer_consistency": getattr(runtime,"diagnostics",{}).get("answer_consistency"),
+                "model_attempts": model_attempts,
+                "usage_complete": bool(model_attempts) and all(a.get("usage_complete", False) for a in model_attempts),
+                "reasoning_strategy": settings.agent.deep_reasoning_strategy if body.mode == "deep" else "default",
+                "tool_context": {"raw_chars": sum(t.get("raw_chars", 0) for t in state.get("tool_results", [])),
+                    "model_chars": sum(t.get("context_chars", 0) for t in state.get("tool_results", []))},
+                "budget": {"max_steps": settings.agent.max_steps, "max_tokens_per_response": settings.agent.max_tokens,
+                    "planning_max_tokens": settings.agent.planning_max_tokens, "timeout_seconds": settings.agent.run_timeout_seconds},
+            },
+        }
+        async with database.session() as session:
+            sessions = SessionRepository(session, user_id)
+            await sessions.add_message(session_item.id, "assistant", state.get("final_answer", ""))
+            runs = AgentRunRepository(session, user_id)
+            await runs.save_state(run_id, serializable, state.get("status", "completed"))
+            for item in state.get("tool_results", []):
+                await runs.add_tool_call(run_id, item)
+        return serializable
     except asyncio.CancelledError as exc:
         await asyncio.shield(_save_run_failure(
             database, user_id, run_id, exc, "cancelled",
@@ -167,37 +204,6 @@ async def _run(
             diagnostics=getattr(runtime, "diagnostics", None), duration_ms=round((time.perf_counter() - started) * 1000),
         )
         raise
-    model_attempts = getattr(runtime, "diagnostics", {}).get("model_attempts", [])
-    serializable = {
-        "run_id": run_id, "session_id": session_item.id, "status": state.get("status"),
-        "final_answer": state.get("final_answer"), "verification": state.get("verification_result"),
-        "tool_results": state.get("tool_results", []),
-        "mode": body.mode,
-        "question": body.message,
-        "evidence": research_evidence(state.get("tool_results", [])),
-        "metrics": {
-            "model": settings.agent.model, "provider": settings.agent.provider,
-            "llm_calls": state.get("current_step", 0), "tool_calls": len(state.get("tool_results", [])),
-            "usage": state.get("usage", {}), "duration_ms": round((time.perf_counter() - started) * 1000),
-            "phases": state.get("performance", []),
-            "termination_reason": state.get("termination_reason"), "synthesis_reason": state.get("synthesis_reason"),
-            "model_attempts": model_attempts,
-            "usage_complete": bool(model_attempts) and all(a.get("usage_complete", False) for a in model_attempts),
-            "reasoning_strategy": settings.agent.deep_reasoning_strategy if body.mode == "deep" else "default",
-            "tool_context": {"raw_chars": sum(t.get("raw_chars", 0) for t in state.get("tool_results", [])),
-                "model_chars": sum(t.get("context_chars", 0) for t in state.get("tool_results", []))},
-            "budget": {"max_steps": settings.agent.max_steps, "max_tokens_per_response": settings.agent.max_tokens,
-                "planning_max_tokens": settings.agent.planning_max_tokens, "timeout_seconds": settings.agent.run_timeout_seconds},
-        },
-    }
-    async with database.session() as session:
-        sessions = SessionRepository(session, user_id)
-        await sessions.add_message(session_item.id, "assistant", state.get("final_answer", ""))
-        runs = AgentRunRepository(session, user_id)
-        await runs.save_state(run_id, serializable, state.get("status", "completed"))
-        for item in state.get("tool_results", []):
-            await runs.add_tool_call(run_id, item)
-    return serializable
 
 
 @router.post("/chat")

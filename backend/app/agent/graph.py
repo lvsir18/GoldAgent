@@ -29,6 +29,7 @@ from .prompts import build_system_prompt
 from .state import GoldAgentState
 from .context import bounded_history, tool_context
 from .evidence import append_news_evidence
+from .answer_validation import calculation_context, check_answer, consistency_notice
 
 ProgressCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 
@@ -65,6 +66,7 @@ class GoldAgentRuntime:
         self.tools = tools
         self._progress_callback: ProgressCallback | None = None
         self.diagnostics: dict[str, Any] = {"phases": [], "model_attempts": [], "tools": []}
+        self.answer_drafts: list[dict[str,str]] = []
         self._deadline: float | None = None
         async def complete_research() -> dict:
             """Declare that after this batch of evidence tools, final research synthesis can begin. Call alongside the last independent tool batch, not instead of required evidence tools."""
@@ -147,6 +149,9 @@ class GoldAgentRuntime:
     async def _model_response(self, state: GoldAgentState, phase: str) -> dict[str, Any]:
         step = state.get("current_step", 0) + 1
         messages = list(state["messages"])
+        facts = calculation_context(state.get("tool_results",[]))
+        if facts:
+            messages[0] = SystemMessage(content=str(messages[0].content) + facts)
         if phase in {"quick", "quick_synthesize"}:
             instruction = ("\n【快速回答】直接完成当前问题，不展开额外研究。通常用150至300字或一张小表给出结论、必要来源和风险；用户明确要求详细时再适当展开。简单拒绝或缺信息澄清用1至3句，不重复持仓与偏好。独立必要工具同轮调用，已有足够证据就立即回答。"
                 + ("本轮仅综合已有资料，不再调用工具；证据不足时明确说明，不猜测。" if phase == "quick_synthesize" else ""))
@@ -344,12 +349,49 @@ class GoldAgentRuntime:
         verification = verify_tool_results(state.get("tool_results", []))
         last_ai = next((m for m in reversed(state["messages"]) if isinstance(m, AIMessage) and m.content), None)
         answer = str(last_ai.content) if last_ai else "暂时无法生成回答。"
+        consistency = check_answer(answer,state.get("tool_results",[]))
+        initial_issues = list(consistency["issues"])
+        if initial_issues:
+            self.answer_drafts.append({"stage":"initial","content":answer})
+        self.diagnostics["answer_consistency"]={"initial_issue_count":len(initial_issues),"remaining_issue_count":len(initial_issues),"repair_attempted":False}
+        update = {}
+        repair_attempted = False
+        if initial_issues:
+            if state.get("status") not in {"incomplete","max_steps"} and state.get("current_step",0) < state.get("max_steps",self.settings.agent.max_steps):
+                repair_attempted = True
+                self.diagnostics["answer_consistency"]["repair_attempted"]=True
+                await self._emit("run_progress",stage="verify",message="正在核对并修正计算说明…")
+                messages=list(state["messages"])
+                feedback = ("\n【计算说明校验】上一草稿存在明确数值矛盾。仅修正正文，保留用户标签、实际使用的来源与风险边界。"
+                    "不要调用工具、增加研究范围或猜测缺失事实；可省略无法核对的展开公式。校验类别及行位置："
+                    + json.dumps(initial_issues,ensure_ascii=False))
+                messages[0]=SystemMessage(content=str(messages[0].content)+feedback)
+                prepared={**state,"messages":messages}
+                phase="quick_synthesize" if self.settings.agent.research_mode=="quick" else "synthesize"
+                update=await self._model_response(prepared,phase)
+                answer=str(update["messages"][-1].content)
+                self.answer_drafts.append({"stage":"corrected","content":answer})
+                consistency=check_answer(answer,state.get("tool_results",[]))
+            if consistency["issues"]:
+                status=update.get("status",state.get("status"))
+                if status not in {"incomplete","max_steps"}:
+                    update["status"]="incomplete"
+                    update["termination_reason"]="answer_consistency_failed"
+                language=(state.get("user_preferences") or {}).get("response_language","auto")
+                answer=consistency_notice(language,answer)
+        consistency["initial_issues"]=initial_issues
+        consistency["repair_attempted"]=repair_attempted
+        if initial_issues:
+            # Keep rejected public drafts in the review trace, not conversation history.
+            update["messages"]=[*state["messages"][:-1],AIMessage(content=answer)]
+        verification["answer_consistency"]=consistency
+        self.diagnostics["answer_consistency"]={"initial_issue_count":len(initial_issues),"remaining_issue_count":len(consistency["issues"]),"repair_attempted":repair_attempted}
         # Deterministic, zero-model-call evidence fallback. This is a retrieval
         # appendix, not a claim that each result supports every answer sentence.
         answer, evidence_flags = append_news_evidence(answer, state.get("tool_results", []),
             (state.get("user_preferences") or {}).get("response_language", "auto"))
         verification["evidence_flags"] = evidence_flags
-        return {"verification_result": verification, "final_answer": answer}
+        return {**update,"verification_result": verification, "final_answer": answer}
 
     async def _financial_guardrail(self, state: GoldAgentState) -> dict[str, Any]:
         await self._emit("run_progress", stage="guardrail", message="正在应用金融风险护栏…")
@@ -380,6 +422,7 @@ class GoldAgentRuntime:
     ) -> GoldAgentState:
         resolved_run_id = run_id or str(uuid.uuid4())
         self.diagnostics = {"phases": [], "model_attempts": [], "tools": []}
+        self.answer_drafts = []
         self._deadline = time.monotonic() + self.settings.agent.run_timeout_seconds
         config = {"configurable": {"thread_id": f"{user_id}:{session_id}"}, "recursion_limit": (max_steps or self.settings.agent.max_steps) * 3 + 10}
         if history is None:

@@ -227,7 +227,7 @@ def comparison_diagnostics(diagnostics: dict, tools=()) -> dict:
     reasons = {"answer_completed", "model_call_limit", "run_deadline", "cancelled", "request_or_runtime_error",
         "textual_tool_protocol", "tools_during_synthesis", "truncated_plan_or_calls", "unregistered_tool",
         "invalid_tool_arguments", "empty_response", "missing_tool_calls", "invalid_model_response",
-        "length", "content_filter", "repetition_truncation", "protocol_error"}
+        "length", "content_filter", "repetition_truncation", "protocol_error", "answer_consistency_failed"}
     phases = []
     for row in diagnostics.get("phases", [])[:100]:
         phase = {key:value for key,value in row.items() if key in {
@@ -242,10 +242,14 @@ def comparison_diagnostics(diagnostics: dict, tools=()) -> dict:
         if validation:
             phase["tool_validation"]=validation
         phases.append(phase)
+    consistency=diagnostics.get("answer_consistency") or {}
+    consistency={key:value for key,value in consistency.items() if
+        (key in {"initial_issue_count","remaining_issue_count"} and type(value) is int and 0<=value<=100)
+        or (key=="repair_attempted" and type(value) is bool)}
     return {"termination_reason": diagnostics.get("termination_reason") if diagnostics.get("termination_reason") in reasons else "unknown",
             "synthesis_reason": diagnostics.get("synthesis_reason") if diagnostics.get("synthesis_reason") in {
                 "explicit_completion", "duplicate_requests", "knowledge_no_new_evidence"} else None,
-            "phases": phases}
+            "phases": phases, "answer_consistency":consistency}
 
 
 async def generic_answer(case, settings, gateway, tools, packet, arm, diagnostics=None):
@@ -320,7 +324,9 @@ async def run_arm(case, settings, gateway, packet, arm, sample):
         answer,status,calls="","failed",[]
     if runtime is not None:
         diagnostics={**runtime.diagnostics, **{key:value for key,value in diagnostics.items() if key=="termination_reason"}}
+    drafts=list(runtime.answer_drafts) if runtime is not None else []
     return {"case_id":case.id,"sample_id":sample,"arm":arm,"answer":answer,"status":status,
             "latency_ms":round((time.perf_counter()-started)*1000,2),"tool_calls":calls,
             "diagnostics":comparison_diagnostics(diagnostics,tools.tools),
+            "answer_drafts":drafts,
             "score":shared_answer_score(case,answer,status,packet,calls)}
