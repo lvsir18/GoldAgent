@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from backend.app.llm.base import ChatResponse
-from evals.agent_comparison import ARMS, ComparisonCase, comparison_tools, evidence_packet, paired_comparison, run_arm, shared_answer_score, reserve_comparison_holdout
+from evals.agent_comparison import ARMS, ComparisonCase, comparison_tools, evidence_packet, paired_comparison, run_arm, shared_answer_score, reserve_comparison_holdout, comparison_diagnostics
 from src.settings import AppSettings
 
 
@@ -14,6 +14,52 @@ def test_answer_scoring_does_not_reward_native_tools_or_graph_structure():
     assert shared_answer_score(case,"盈亏1000","completed")["passed"]
     assert not shared_answer_score(case,"盈亏1001","completed")["passed"]
     assert not shared_answer_score(case,"盈亏1000","incomplete")["passed"]
+
+
+@pytest.mark.parametrize("arm",ARMS)
+async def test_comparison_preserves_bounded_phase_and_termination_metadata(arm):
+    case=ComparisonCase(id="termination",category="test",query="synthetic")
+    class Gateway:
+        async def chat(self,*args,**kwargs):
+            return ChatResponse(content="partial",finish_reason="length",reasoning_content="PRIVATE_REASONING_CANARY")
+    row=await run_arm(case,AppSettings(agent={"max_steps":2}),Gateway(),{},arm,1)
+    assert row["status"]=="incomplete" and not row["score"]["passed"]
+    assert row["diagnostics"]["termination_reason"]=="length"
+    assert row["diagnostics"]["phases"][-1]["finish_reason"]=="length"
+    assert "PRIVATE_REASONING_CANARY" not in json.dumps(row)
+
+
+def test_comparison_diagnostics_never_copy_arbitrary_provider_text_or_model_reasoning():
+    private="PRIVATE_DIAGNOSTIC_CANARY"
+    result=comparison_diagnostics({"termination_reason":private,"synthesis_reason":private,"phases":[{
+        "phase":private,"finish_reason":private,"response_issue":private,"reasoning_content":private,
+        "input_chars":100,"duration_ms":12,"max_tokens":1600}]})
+    assert private not in json.dumps(result)
+    assert result["termination_reason"]=="unknown" and result["phases"][0]["input_chars"]==100
+
+
+@pytest.mark.parametrize("arm",["goldagent","generic_agent"])
+async def test_comparison_records_schema_failure_and_successful_correction_without_input_values(arm):
+    from backend.app.llm.base import ToolCall
+    case=ComparisonCase(id="validation",category="test",query="synthetic")
+    class Gateway:
+        calls=0
+        async def chat(self,messages,tools=None):
+            self.calls+=1
+            if self.calls==1:
+                return ChatResponse(tool_calls=[ToolCall("bad","calculate_return_path",{"close_prices":[100,110],"private":"PRIVATE_VALUE_CANARY"})])
+            if self.calls==2:
+                assert "signals_after_close" in str([m.content for m in messages])
+                assert "PRIVATE_VALUE_CANARY" not in str([m.content for m in messages])
+                return ChatResponse(tool_calls=[ToolCall("good","calculate_return_path",{"close_prices":[100,110],"signals_after_close":[0,1]})])
+            return ChatResponse(content="Synthetic answer.")
+    row=await run_arm(case,AppSettings(agent={"max_steps":4}),Gateway(),{},arm,1)
+    assert row["status"]=="completed"
+    validation=row["diagnostics"]["phases"][0]["tool_validation"][0]
+    assert validation["stage"]=="schema"
+    assert {"field":"signals_after_close","code":"missing"} in validation["issues"]
+    assert "PRIVATE_VALUE_CANARY" not in json.dumps(row)
+    assert row["tool_calls"][-1]["tool"]=="calculate_return_path" and not row["tool_calls"][-1].get("error")
 
 
 def test_loss_semantics_and_negative_guarantees_are_not_false_failures():

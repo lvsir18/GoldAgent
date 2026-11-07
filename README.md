@@ -58,7 +58,7 @@ GoldAgent 将这些问题拆成一套可落地的工程方案：
 | 维度 | 已实现内容 |
 |---|---|
 | Agent | LangGraph 循环编排、自动工具选择、最大步数、超时重试、结果核验、金融护栏、Checkpointer |
-| 工具 | 最多 **9 个**类型化工具：现价、历史行情、技术指标、黄金因子、新闻、预测、持仓、回测、知识库（按用户注册） |
+| 工具 | 最多 **12 个**类型化工具：现价、历史行情、技术指标、黄金因子、新闻、预测、持仓、回测、三类研究计算、知识库（按用户注册） |
 | 产品 | Dashboard、Market Analysis、Agent Chat、Forecast、Backtest、Portfolio、News、Knowledge、Reports、Research Tasks、Settings |
 | API | FastAPI 路由覆盖认证、会话、市场、Agent、资产与知识库 |
 | 质量 | **63 条 / 12 类** Agent 评测场景，离线工作流回归 + 真实模型测评，pytest / Vitest / Playwright / GitHub Actions |
@@ -174,7 +174,7 @@ flowchart LR
 | 层 | 技术 | 在项目中的体现 |
 |---|---|---|
 | Agent Runtime | LangGraph、LangChain Core | `backend/app/agent/graph.py` 状态图、循环工具调用、核验与护栏节点 |
-| Tool Calling | StructuredTool、Pydantic | `backend/app/tools/` 中最多 9 个类型化工具与输入约束 |
+| Tool Calling | StructuredTool、Pydantic | `backend/app/tools/` 中最多 12 个类型化工具与输入约束 |
 | LLM Adapter | OpenAI-compatible API、httpx | `backend/app/llm/` 统一 MiMo/OpenAI-compatible 请求与 Tool Call 解析 |
 | Backend | Python 3.12、FastAPI、Pydantic v2 | 异步 `/api/v1`、依赖注入、SSE、错误模型与 OpenAPI |
 | Data & Quant | pandas、NumPy、pandas-ta、AkShare | `services/technical.py`、`forecast.py`、`backtest.py`、行情 Provider |
@@ -319,6 +319,8 @@ python -m evals.runners.compare baseline.json candidate.json
 评测检查工具选择与顺序、真实参数 Schema、计算数值、引用来源与时间、故障降级、协议泄漏、金融安全规则及延迟与 Token。离线回放验证工具链，**不能代表模型能力**；真实模型需要显式 `--engine model --allow-paid`，使用合成上下文并限制预算。费用未知时标记 N/A，不猜测定价。详见[运行说明](evals/README.md)、[首轮测评](docs/AGENT_EVALUATION.md)与[评测驱动优化及同题对比](docs/AGENT_OPTIMIZATION.md)。
 
 另有 [同证据 LLM / 通用 Agent / GoldAgent 对照](docs/AGENT_COMPARISON.md)，按最终回答评分，不奖励内部工具或图结构。MiMo 的 8 道合成开发题真实试测中，统一修正评分误判后三组均 8/8；人工盲审仍待完成，不能宣称已优于普通 Agent 或 LLM。
+
+[高难度8题试测](docs/AGENT_CHALLENGES.md)中，LLM / 通用 Agent / GoldAgent 分别通过5 / 5 / 4题。[后续优化与真实复测](docs/AGENT_CHALLENGE_OPTIMIZATION.md)的首版为5 / 3 / 2题，出现参数调用回归；第二版改用三个直接传参的工具，本轮三组全部完成8题，严格通过4 / 6 / 3题。GoldAgent的新计算工具5次调用全部成功，但标签、引用及生成公式仍有问题，尚不能宣称整体优于基准；两版均未部署。
 
 ## 关键工程取舍
 

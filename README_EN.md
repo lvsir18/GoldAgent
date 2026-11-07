@@ -43,7 +43,7 @@ The hard part of a financial Agent is not generating market commentary. It is bu
 | Area | Implementation |
 |---|---|
 | Agent | LangGraph loop, autonomous typed-tool selection, retries, timeouts, verification, guardrails, checkpoints |
-| Tools | Up to **9** typed tools for price, history, indicators, gold factors, news, forecast, portfolio, backtest and tenant-scoped knowledge |
+| Tools | Up to **12** typed tools for price, history, indicators, gold factors, news, forecast, portfolio, backtest, three research calculations and tenant-scoped knowledge |
 | API | FastAPI routes for authentication, sessions, market data, Agent runs and research assets |
 | Quality | **63 scenarios / 12 categories**, offline workflow regression and opt-in real-model evaluation; pytest, Vitest, Playwright and CI |
 | Product | Dashboard, Analysis, Agent Chat, Forecast, Backtest, Portfolio, News, Knowledge and Reports |
@@ -53,6 +53,8 @@ The hard part of a financial Agent is not generating market commentary. It is bu
 Gold macro factors now share one service across the API, Agent and Analysis page: real-yield reference, broad dollar (not ICE DXY), and USD/CNY. International history uses independent GC futures, not a domestic-price conversion or XAUUSD spot. Current snapshots cannot establish past availability; strict macro evaluation requires FRED/ALFRED access. The first real GC/AU0 experiment did not beat the unchanged-price baseline, so the default forecast remains unchanged. See the [research protocol](docs/GOLD_FACTOR_RESEARCH.md) and [real benchmark](docs/GOLD_FACTOR_BENCHMARK.md) (Chinese).
 
 An [evidence-matched comparison](docs/AGENT_COMPARISON.md) (Chinese) now supports a plain LLM, a generic tool agent and GoldAgent with identical evidence. A live MiMo pilot on eight synthetic development cases tied at 8/8 for every arm after correcting a scoring false positive across all frozen answers. Independent blinded review remains pending; the pilot does not establish superiority.
+
+A separate [harder eight-case pilot](docs/AGENT_CHALLENGES.md) scored 5/8, 5/8 and 4/8 respectively. The first [follow-up candidate](docs/AGENT_CHALLENGE_OPTIMIZATION.md) scored 5/8, 3/8 and 2/8 after tool-argument failures. The revised candidate uses three tools with direct arguments: all arms completed eight cases, with strict scores of 4/8, 6/8 and 3/8. GoldAgent successfully executed all five calculation calls, while labels, citations and a generated formula still had issues. Overall superiority is not established; neither candidate was deployed.
 
 ### Gold Market Dashboard
 

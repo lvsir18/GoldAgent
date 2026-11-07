@@ -26,6 +26,7 @@ def test_text_tool_calls_never_reach_sse_messages_or_completed_runs(tmp_path, mo
         detail = client.get(f"/api/v1/agent/runs/{run['id']}").json()["data"]["state"]
         assert detail["tool_results"] == []
         assert detail["metrics"]["llm_calls"] == 2
+        assert detail["metrics"]["termination_reason"] == "textual_tool_protocol"
         messages = client.get(f"/api/v1/sessions/{run['session_id']}/messages").json()["data"]
         assert "goldspot_" not in messages[-1]["content"]
         assert "未能正确完成" in messages[-1]["content"]

@@ -6,6 +6,7 @@ import asyncio
 import json
 import uuid
 import time
+import hashlib
 from contextlib import nullcontext
 from typing import Any, AsyncIterator, Awaitable, Callable
 
@@ -22,6 +23,7 @@ from ..llm.gateway import build_llm_gateway
 from ..llm.execution import ModelExecution, model_execution
 from ..llm.protocol import has_tool_protocol
 from ..tools.registry import ToolRegistry, build_tool_registry
+from ..tools.validation import response_diagnostics
 from .guardrails import apply_financial_guardrail, verify_tool_results
 from .prompts import build_system_prompt
 from .state import GoldAgentState
@@ -29,6 +31,31 @@ from .context import bounded_history, tool_context
 from .evidence import append_news_evidence
 
 ProgressCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+def _knowledge_chunks(result: dict) -> list | None:
+    if result.get("tool") != "retrieve_financial_knowledge" or result.get("error"):
+        return None
+    output = result.get("output")
+    return output["results"] if isinstance(output, dict) and isinstance(output.get("results"), list) else None
+
+
+def _knowledge_evidence_keys(results: list[dict]) -> set[str]:
+    """Compare evidence within one run, ignoring query wording and result order."""
+    keys = set()
+    for result in results:
+        chunks = _knowledge_chunks(result)
+        if chunks is None:
+            continue
+        for item in chunks:
+            if not isinstance(item, dict):
+                continue
+            metadata = item.get("metadata")
+            metadata = metadata if isinstance(metadata, dict) else {}
+            identity = {key:item.get(key) for key in ("document_id", "chunk_id", "content")}
+            identity["source"] = {key:metadata.get(key) for key in ("filename", "page", "version", "effective_at")}
+            keys.add(hashlib.sha256(json.dumps(identity,sort_keys=True,default=str).encode()).hexdigest())
+    return keys
 
 
 class GoldAgentRuntime:
@@ -90,7 +117,7 @@ class GoldAgentRuntime:
 
     async def _supervisor(self, state: GoldAgentState) -> dict[str, Any]:
         if state.get("current_step", 0) >= state.get("max_steps", self.settings.agent.max_steps):
-            return {"messages": [*state["messages"], AIMessage(content="已达到最大工具执行步数，当前研究未完整完成，请缩小问题范围后重试。")], "status": "max_steps"}
+            return {"messages": [*state["messages"], AIMessage(content="已达到最大工具执行步数，当前研究未完整完成，请缩小问题范围后重试。")], "status": "max_steps", "termination_reason":"model_call_limit"}
         staged = self.settings.agent.research_mode == "deep" and self.settings.agent.deep_reasoning_strategy == "final_only"
         if staged:
             # Reserve one response for final synthesis, rather than spending the
@@ -99,6 +126,7 @@ class GoldAgentRuntime:
                 update = await self._model_response(state, "synthesize")
                 if not state.get("force_synthesis"):
                     update["status"] = "max_steps"
+                    update["termination_reason"] = "model_call_limit"
                 return update
             update = await self._model_response(state, "plan")
             if update.get("status") == "incomplete":
@@ -168,10 +196,13 @@ class GoldAgentRuntime:
                 raise
             step += max(0, len(request_attempts) - 1)
             issue = self._response_issue(response, phase, selected_tools)
+            tool_validation = response_diagnostics(response, selected_tools) if issue=="invalid_tool_arguments" else []
             performance.append({"phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
                 "input_chars": sum(len(str(m.content)) for m in messages), "finish_reason": response.finish_reason,
                 "repair_attempt": attempt, "response_issue": issue, "attempts": len(request_attempts) or 1,
                 "max_tokens": getattr(gateway, "max_tokens", None)})
+            if tool_validation:
+                performance[-1]["tool_validation"] = tool_validation
             self.diagnostics["phases"].append(dict(performance[-1]))
             for key in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "cached_tokens"):
                 usage[key] = usage.get(key, 0) + (getattr(response, key, None) or 0)
@@ -184,7 +215,10 @@ class GoldAgentRuntime:
                     "不要输出 XML、伪造工具标签、旧工具名或分析正文。若确实无需查询，输出 READY。"
                     if selected_tools else
                     "当前是最终回答阶段，没有可调用工具。只输出有已有证据支持的分析正文；不得输出工具指令。缺少资料时明确说明，不能假装已经查询。")
-                messages = [SystemMessage(content=str(messages[0].content) + "\n上一响应不符合本阶段协议或被截断，请重新生成。" + contract), *messages[1:]]
+                detail = ("\n仅含字段位置及错误类别的参数校验反馈（不含输入值）："
+                    + json.dumps(tool_validation,ensure_ascii=False)
+                    + "。按对应工具的参数定义修正；不要把所有字段包进未声明的calculation/operation对象，不得猜测缺失事实。") if tool_validation else ""
+                messages = [SystemMessage(content=str(messages[0].content) + "\n上一响应不符合本阶段协议或被截断，请重新生成。" + contract + detail), *messages[1:]]
                 if phase == "plan" and response.finish_reason == "length" and hasattr(self.gateway, "for_phase"):
                     # Rebuild from the run gateway so the initial planning cap
                     # does not prevent one bounded increase for length repair.
@@ -192,7 +226,9 @@ class GoldAgentRuntime:
                 step += 1
                 continue
             return {"messages": [*state["messages"], AIMessage(content="本次研究请求未能正确完成，尚未生成可用结论。请重新发送问题或缩小研究范围；已获取的资料不代表完整分析。")],
-                "current_step": step, "usage": usage, "performance": performance, "status": "incomplete"}
+                "current_step": step, "usage": usage, "performance": performance, "status": "incomplete",
+                "termination_reason": issue if issue in {"textual_tool_protocol", "tools_during_synthesis", "truncated_plan_or_calls",
+                    "unregistered_tool", "invalid_tool_arguments", "empty_response", "missing_tool_calls"} else "invalid_model_response"}
         await self._emit("run_progress", stage="llm_complete", step=step, message="模型响应完成，正在处理结果…")
         tool_calls = [
             {"id": call.id, "name": call.name, "args": call.arguments, "type": "tool_call"}
@@ -206,6 +242,7 @@ class GoldAgentRuntime:
         return {"messages": [*state["messages"], AIMessage(content=content, tool_calls=tool_calls, additional_kwargs=extra)],
             "current_step": step, "usage": usage,
             "status": "incomplete" if incomplete else state.get("status", "running"),
+            "termination_reason": response.finish_reason if incomplete else state.get("termination_reason"),
             "performance": performance}
 
     @staticmethod
@@ -245,7 +282,7 @@ class GoldAgentRuntime:
 
     async def _execute_tools(self, state: GoldAgentState) -> dict[str, Any]:
         last = state["messages"][-1]
-        readonly = {"get_gold_spot_price", "get_market_history", "calculate_technical_indicators", "search_financial_news", "forecast_gold_price", "analyze_portfolio", "run_backtest", "retrieve_financial_knowledge", "analyze_gold_factors"}
+        readonly = {"get_gold_spot_price", "get_market_history", "calculate_technical_indicators", "search_financial_news", "forecast_gold_price", "analyze_portfolio", "run_backtest", "retrieve_financial_knowledge", "analyze_gold_factors", "calculate_holding_scenarios", "calculate_return_path", "compare_reported_model_errors"}
         calls = getattr(last, "tool_calls", [])
         keys = {(r["tool"], json.dumps(r.get("arguments", {}), sort_keys=True, default=str)) for r in state.get("tool_results", []) if not r.get("error")}
         domain_calls = [c for c in calls if c["name"] != "complete_research"]
@@ -261,8 +298,17 @@ class GoldAgentRuntime:
                 return await self._execute_one(call)
 
         results = await asyncio.gather(*(execute(call) for call in calls))
+        observations = [r[1] for r in results if r[1] is not None]
+        previous = state.get("tool_results", [])
+        knowledge_only = bool(domain_calls) and all(c["name"] == "retrieve_financial_knowledge" for c in domain_calls)
+        no_new_knowledge = knowledge_only and all(_knowledge_chunks(r) is not None for r in observations) and any(
+            _knowledge_chunks(r) is not None for r in previous) and not (
+            _knowledge_evidence_keys(observations) - _knowledge_evidence_keys(previous))
+        reason = "explicit_completion" if complete else "duplicate_requests" if repeated else "knowledge_no_new_evidence" if no_new_knowledge else None
+        if reason:
+            self.diagnostics["synthesis_reason"] = reason
         return {"messages": [*state["messages"], *[r[0] for r in results]],
-            "tool_results": [*state.get("tool_results", []), *[r[1] for r in results if r[1] is not None]], "force_synthesis": repeated or complete}
+            "tool_results": [*previous, *observations], "force_synthesis": bool(reason), "synthesis_reason":reason}
 
     async def _execute_one(self, call):
         name, args, call_id = call["name"], call.get("args", {}), call.get("id") or str(uuid.uuid4())
@@ -318,7 +364,10 @@ class GoldAgentRuntime:
         return {"final_answer": answer, "verification_result": verification}
 
     async def _save_memory(self, state: GoldAgentState) -> dict[str, Any]:
-        return {"status": state["status"] if state.get("status") in {"max_steps", "incomplete"} else "completed"}
+        status = state["status"] if state.get("status") in {"max_steps", "incomplete"} else "completed"
+        reason = state.get("termination_reason") if status != "completed" else "answer_completed"
+        self.diagnostics["termination_reason"] = reason
+        return {"status": status, "termination_reason":reason}
 
     async def invoke(
         self, *, user_message: str, user_id: str, session_id: str,
@@ -345,6 +394,7 @@ class GoldAgentRuntime:
             "retry_count": 0, "status": "created", "usage": {}, "portfolio_context": portfolio_context,
             "user_preferences": user_preferences, "risk_profile": risk_profile,
             "performance": [], "force_synthesis": False,
+            "synthesis_reason":None, "termination_reason":None,
         }
         # API calls supply tenant-scoped committed conversation history explicitly;
         # current preferences and holdings replace, rather than append to, context.
@@ -354,9 +404,16 @@ class GoldAgentRuntime:
                 async with self.gateway.session() if hasattr(self.gateway, "session") else nullcontext():
                     return await self.graph.ainvoke(state, config=config)
         except TimeoutError as exc:
+            self.diagnostics["termination_reason"] = "run_deadline"
             raise TimeoutError(
                 f"Agent run exceeded the {self.settings.agent.run_timeout_seconds}s total timeout"
             ) from exc
+        except asyncio.CancelledError:
+            self.diagnostics["termination_reason"] = "cancelled"
+            raise
+        except Exception:
+            self.diagnostics["termination_reason"] = "request_or_runtime_error"
+            raise
         finally:
             self._progress_callback = None
             self._deadline = None

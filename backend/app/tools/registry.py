@@ -21,6 +21,7 @@ from .schemas import (
     BacktestToolQuery,
     KnowledgeQuery,
     GoldFactorsQuery,
+    HoldingScenariosQuery, ReturnPathQuery, ModelErrorComparisonQuery,
 )
 from ..rag.service import KnowledgeService
 from ..schemas.backtest import BacktestRequest
@@ -139,6 +140,18 @@ def build_tool_registry(
         result = await asyncio.to_thread(services.backtest.run, source.frame, request)
         return result.model_dump(mode="json")
 
+    async def calculate_holding_scenarios(**inputs):
+        """Calculate unrealized holding PnL and hypothetical sale proceeds/fees at explicitly supplied CNY/g prices. Required: grams, average_cost, current_price. Optional: scenario_prices, sell_fee_rate as a decimal (0.002 means 0.2%). Pass these named fields directly; no calculation or operation wrapper. No quotes, trades, purchase fees or automatic budget sizing. Missing necessary holdings must be clarified first."""
+        return services.research_math.calculate({"operation":"holding_scenarios",**inputs})
+
+    async def calculate_return_path(**inputs):
+        """Audit compounded returns on 2-256 supplied continuous closes and equally long 0/1 signals_after_close. Pass close_prices and signals_after_close directly. Reports intentionally biased same-day returns and one-day-lagged close-to-close reference returns, starting flat with zero costs. No next-open quotes, execution simulation or live data; not a tradable backtest. Do not pass sampled history as a continuous series."""
+        return services.research_math.calculate({"operation":"return_path",**inputs})
+
+    async def compare_reported_model_errors(**inputs):
+        """Compare caller-reported MAEs for naive, price and candidate on a declared common cohort. Pass flat named fields: requested_origins, common_origins, naive_completed_origins, price_completed_origins, candidate_completed_origins, naive_mae, price_mae, candidate_mae, common_cohort_declared=true. Reports ratios and failed origins, not verified alignment, significance, future bounds or a model winner. If the report lacks a common cohort, disclose that rather than declaring one."""
+        return services.research_math.calculate(ModelErrorComparisonQuery.model_validate(inputs).as_calculation())
+
     specs = [
         ("get_gold_spot_price", get_gold_spot_price, MarketQuery),
         ("get_market_history", get_market_history, MarketHistoryQuery),
@@ -147,6 +160,9 @@ def build_tool_registry(
         ("forecast_gold_price", forecast_gold_price, ForecastToolQuery),
         ("analyze_portfolio", analyze_portfolio, PortfolioToolQuery),
         ("run_backtest", run_backtest, BacktestToolQuery),
+        ("calculate_holding_scenarios", calculate_holding_scenarios, HoldingScenariosQuery),
+        ("calculate_return_path", calculate_return_path, ReturnPathQuery),
+        ("compare_reported_model_errors", compare_reported_model_errors, ModelErrorComparisonQuery),
     ]
     if services.factors is not None:
         async def analyze_gold_factors(symbol="AU0", market="CN", period="3y", window=126, as_of=None):

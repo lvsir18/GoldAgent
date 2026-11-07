@@ -34,6 +34,7 @@ async def test_malformed_arguments_cannot_silently_become_a_default_call(monkeyp
     gateway = OpenAICompatibleGateway(provider="fixture",model="fixture",api_key="fixture",base_url="https://llm.invalid")
     result = await gateway.chat([HumanMessage(content="fixture")])
     assert result.protocol_error == "invalid_tool_arguments"
+    assert result.tool_calls[0].argument_error == ("invalid_json" if arguments=='{"symbol":' else "object_required")
 
 
 async def test_llm_adapter_enforces_total_timeout(monkeypatch):

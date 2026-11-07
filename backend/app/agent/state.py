@@ -34,3 +34,5 @@ class GoldAgentState(TypedDict, total=False):
     usage: dict[str, int]
     performance: list[dict[str, Any]]
     force_synthesis: bool
+    synthesis_reason: str | None
+    termination_reason: str | None

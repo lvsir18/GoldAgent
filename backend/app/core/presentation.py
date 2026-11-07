@@ -3,6 +3,10 @@ import re
 from ..llm.protocol import has_tool_protocol, strip_tool_protocol, PROTOCOL_NOTICE
 
 TOOL_NAMES = {
+    "calculate_research_metrics": "研究数据计算",
+    "calculate_holding_scenarios": "持仓情景计算",
+    "calculate_return_path": "收益路径核算",
+    "compare_reported_model_errors": "模型误差核算",
     "get_gold_spot_price": "黄金现价", "get_market_history": "历史行情",
     "calculate_technical_indicators": "技术指标", "search_financial_news": "财经新闻",
     "forecast_gold_price": "价格预测", "analyze_portfolio": "持仓分析", "analyze_gold_factors": "黄金因子分析",

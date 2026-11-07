@@ -19,6 +19,7 @@ from backend.app.core.citations import cited_urls
 from backend.app.llm.base import ChatResponse, ToolCall
 from backend.app.llm.protocol import has_tool_protocol
 from backend.app.tools.registry import ToolRegistry
+from backend.app.tools.validation import argument_diagnostic, response_diagnostics, safe_diagnostics
 from evals.fixtures import fixture_tools
 from evals.factor_fixtures import FrozenFactorService
 from evals.models import EvaluationCase
@@ -221,36 +222,83 @@ class ComparisonReplay:
             "这是未实现盈亏。不能保证收益，不执行交易。资料不足，历史版本不可用，不能回填。广义美元指数不等于 ICE DXY；GC 是期货，不是 XAUUSD 现货。相关关系不代表因果，MAE 是历史误差，不是置信区间或未来上下界。")
 
 
-async def generic_answer(case, settings, gateway, tools, packet, arm):
+def comparison_diagnostics(diagnostics: dict, tools=()) -> dict:
+    """Bounded control metadata only; never save reasoning or provider error text here."""
+    reasons = {"answer_completed", "model_call_limit", "run_deadline", "cancelled", "request_or_runtime_error",
+        "textual_tool_protocol", "tools_during_synthesis", "truncated_plan_or_calls", "unregistered_tool",
+        "invalid_tool_arguments", "empty_response", "missing_tool_calls", "invalid_model_response",
+        "length", "content_filter", "repetition_truncation", "protocol_error"}
+    phases = []
+    for row in diagnostics.get("phases", [])[:100]:
+        phase = {key:value for key,value in row.items() if key in {
+            "duration_ms", "repair_attempt", "attempts", "max_tokens", "input_chars"}
+            and isinstance(value, (int, float)) and not isinstance(value, bool)}
+        phase["phase"] = row.get("phase") if row.get("phase") in {
+            "quick", "quick_synthesize", "plan", "synthesize", "llm", "generic", "llm_evidence"} else "unknown"
+        for key, allowed in (("finish_reason", {"stop", "tool_calls", *reasons}), ("response_issue", reasons)):
+            value = row.get(key)
+            phase[key] = value if value in allowed else "other" if value else None
+        validation=safe_diagnostics(row.get("tool_validation",[]),tools)
+        if validation:
+            phase["tool_validation"]=validation
+        phases.append(phase)
+    return {"termination_reason": diagnostics.get("termination_reason") if diagnostics.get("termination_reason") in reasons else "unknown",
+            "synthesis_reason": diagnostics.get("synthesis_reason") if diagnostics.get("synthesis_reason") in {
+                "explicit_completion", "duplicate_requests", "knowledge_no_new_evidence"} else None,
+            "phases": phases}
+
+
+async def generic_answer(case, settings, gateway, tools, packet, arm, diagnostics=None):
     request = case.query+"\n\n固定合成评测资料（各实验组完全相同，不代表实时行情）：\n"+json.dumps(packet,ensure_ascii=False)
     messages=[SystemMessage(content=BASE_PROMPT),HumanMessage(content=request)]
     calls=[]
+    diagnostics = diagnostics if diagnostics is not None else {}
+    diagnostics.setdefault("phases", [])
     for step in range(settings.agent.max_steps):
         selected=[] if arm=="llm_evidence" or step==settings.agent.max_steps-1 else tools.tools
+        started=time.perf_counter()
         response=await gateway.chat(messages,selected)
+        diagnostics["phases"].append({"phase":"llm_evidence" if arm=="llm_evidence" else "generic",
+            "duration_ms":round((time.perf_counter()-started)*1000),"finish_reason":response.finish_reason,
+            "response_issue":"protocol_error" if response.protocol_error else "textual_tool_protocol" if has_tool_protocol(response.content) else None})
+        validation=response_diagnostics(response,selected)
+        if validation:
+            diagnostics["phases"][-1]["tool_validation"]=validation
         if response.finish_reason=="length" or response.protocol_error:
+            diagnostics["termination_reason"]="length" if response.finish_reason=="length" else "protocol_error"
             return "","incomplete",calls
         if not response.tool_calls:
+            diagnostics["termination_reason"]="answer_completed" if response.content.strip() else "empty_response"
             return response.content,"completed" if response.content.strip() else "incomplete",calls
         if not selected:
+            diagnostics["termination_reason"]="tools_during_synthesis"
             return "","incomplete",calls
         messages.append(AIMessage(content=response.content,tool_calls=[{"id":call.id,"name":call.name,"args":call.arguments,"type":"tool_call"} for call in response.tool_calls]))
         for call in response.tool_calls:
+            failure_stage="lookup"
             try:
                 tool=tools.get(call.name)
-                args=tool.args_schema.model_validate(call.arguments).model_dump()
-                output=await asyncio.wait_for(tool.ainvoke(args),settings.agent.tool_timeout_seconds)
-                observation={"tool":call.name,"arguments":args,"output":output}
+                detail=argument_diagnostic(tool,call.arguments)
+                if detail:
+                    observation={"tool":call.name,"error":"invalid_tool_arguments","failure_stage":"schema","validation":[detail]}
+                else:
+                    failure_stage="execution"
+                    args=tool.args_schema.model_validate(call.arguments).model_dump()
+                    output=await asyncio.wait_for(tool.ainvoke(args),settings.agent.tool_timeout_seconds)
+                    observation={"tool":call.name,"arguments":args,"output":output}
             except Exception:
-                observation={"tool":call.name,"error":"tool_unavailable"}
+                observation={"tool":call.name,"error":"tool_unavailable","failure_stage":failure_stage}
             calls.append(observation)
             messages.append(ToolMessage(content=json.dumps(observation,ensure_ascii=False,default=str),tool_call_id=call.id,name=call.name))
+    diagnostics["termination_reason"]="model_call_limit"
     return "","incomplete",calls
 
 
 async def run_arm(case, settings, gateway, packet, arm, sample):
     tools=comparison_tools(case,settings)
     started=time.perf_counter()
+    diagnostics={}
+    runtime=None
     try:
         async with asyncio.timeout(settings.agent.run_timeout_seconds):
             if arm=="goldagent":
@@ -264,11 +312,15 @@ async def run_arm(case, settings, gateway, packet, arm, sample):
                 async with AsyncExitStack() as stack:
                     if hasattr(gateway,"session"):
                         await stack.enter_async_context(gateway.session())
-                    answer,status,calls=await generic_answer(case,settings,gateway,tools,packet,arm)
+                    answer,status,calls=await generic_answer(case,settings,gateway,tools,packet,arm,diagnostics)
     except asyncio.CancelledError:
         raise
-    except Exception:
+    except Exception as exc:
+        diagnostics["termination_reason"]="run_deadline" if isinstance(exc, TimeoutError) else "request_or_runtime_error"
         answer,status,calls="","failed",[]
+    if runtime is not None:
+        diagnostics={**runtime.diagnostics, **{key:value for key,value in diagnostics.items() if key=="termination_reason"}}
     return {"case_id":case.id,"sample_id":sample,"arm":arm,"answer":answer,"status":status,
             "latency_ms":round((time.perf_counter()-started)*1000,2),"tool_calls":calls,
+            "diagnostics":comparison_diagnostics(diagnostics,tools.tools),
             "score":shared_answer_score(case,answer,status,packet,calls)}

@@ -3,9 +3,36 @@
 from typing import Literal
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 from ..core.market_period import MarketPeriod
 from ..schemas.forecast import ForecastModelName
+from ..schemas.research_math import (
+    CalculationInput, Count, ReportedModelErrors,
+    HoldingScenarioInputs as HoldingScenariosQuery,
+    ReturnPathInputs as ReturnPathQuery,
+)
+
+
+class ModelErrorComparisonQuery(CalculationInput):
+    requested_origins: int = Field(ge=1, le=1_000_000)
+    common_origins: int = Field(ge=1, le=1_000_000, description="Number of identical evaluation origins shared by all three reported MAEs.")
+    naive_completed_origins: Count
+    price_completed_origins: Count
+    candidate_completed_origins: Count
+    naive_mae: FiniteFloat = Field(ge=0, le=10_000_000)
+    price_mae: FiniteFloat = Field(ge=0, le=10_000_000)
+    candidate_mae: FiniteFloat = Field(ge=0, le=10_000_000)
+    common_cohort_declared: Literal[True] = Field(description="Caller declares the same origins, horizon, instrument and units. Does not verify raw predictions.")
+
+    def as_calculation(self):
+        data=self.model_dump()
+        data["completed_origins"]={name:data.pop(f"{name}_completed_origins") for name in ("naive","price","candidate")}
+        return {"operation":"reported_model_errors",**data}
+
+    @model_validator(mode="after")
+    def validate_coverage(self):
+        ReportedModelErrors.model_validate(self.as_calculation())
+        return self
 
 
 class MarketQuery(BaseModel):

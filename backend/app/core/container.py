@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from ..services.technical import TechnicalAnalysisService
 from ..services.backtest import BacktestService
 from ..services.reports import ReportService
 from ..services.gold_factors import GoldFactorService
+from ..services.research_math import ResearchMathService
 
 
 @dataclass(slots=True)
@@ -31,6 +32,7 @@ class ServiceContainer:
     backtest: BacktestService
     reports: ReportService
     factors: GoldFactorService | None = None
+    research_math: ResearchMathService = field(default_factory=ResearchMathService)
 
 
 @lru_cache(maxsize=1)

@@ -83,6 +83,8 @@ def test_old_session_preserves_history_and_recovers_after_model_timeout(tmp_path
         assert metrics["phases"][-1]["attempts"] == 2
         assert metrics["duration_ms"] > 0
         assert metrics["usage_complete"] is False
+        assert metrics["termination_reason"] == "request_or_runtime_error"
+        assert metrics["synthesis_reason"] == "explicit_completion"
         messages = client.get(f"/api/v1/sessions/{session_id}/messages").json()["data"]
         assert [m["role"] for m in messages] == ["user", "assistant", "user"]
         assert messages[0]["content"] == "旧问题"
@@ -92,6 +94,8 @@ def test_old_session_preserves_history_and_recovers_after_model_timeout(tmp_path
         result = client.post("/api/v1/chat", json={"message": "继续离线研究", "mode": "deep", "session_id": session_id}).json()["data"]
         assert result["status"] == "completed"
         assert result["metrics"]["llm_calls"] == 2
+        assert result["metrics"]["termination_reason"] == "answer_completed"
+        assert result["metrics"]["synthesis_reason"] == "explicit_completion"
         assert all(a["status"] == "completed" for a in result["metrics"]["model_attempts"])
         assert any(m["content"] == "旧问题" for m in requests[-1]["messages"])
         assert sum(m["content"] == "模拟超时问题" for m in requests[-1]["messages"]) == 1
@@ -122,6 +126,7 @@ async def test_cancelled_run_is_saved_without_retry_or_assistant_answer(tmp_path
             assert run.state["error_code"] == "AGENT_RUN_CANCELLED"
             assert run.state["metrics"]["model_attempts"][0]["status"] == "cancelled"
             assert run.state["metrics"]["llm_calls"] == calls == 1
+            assert run.state["metrics"]["termination_reason"] == "cancelled"
 
 
 @pytest.mark.parametrize("error, code", [(TimeoutError("synthetic run deadline"), "AGENT_RUN_TIMEOUT"), (RuntimeError("PRIVATE_DIAGNOSTIC"), "AGENT_RUN_FAILED")])

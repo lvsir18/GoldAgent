@@ -106,6 +106,8 @@ async def _save_run_failure(
                     "llm_calls": len(attempts) or sum(p.get("attempts", 1) for p in diagnostics.get("phases", [])),
                     "tool_calls": len(diagnostics.get("tools", [])), "tools": diagnostics.get("tools", []),
                     "usage_complete": False,
+                    "termination_reason": diagnostics.get("termination_reason"),
+                    "synthesis_reason": diagnostics.get("synthesis_reason"),
                 },
             }
         await repository.save_failure(run_id, detail, status)
@@ -178,6 +180,7 @@ async def _run(
             "llm_calls": state.get("current_step", 0), "tool_calls": len(state.get("tool_results", [])),
             "usage": state.get("usage", {}), "duration_ms": round((time.perf_counter() - started) * 1000),
             "phases": state.get("performance", []),
+            "termination_reason": state.get("termination_reason"), "synthesis_reason": state.get("synthesis_reason"),
             "model_attempts": model_attempts,
             "usage_complete": bool(model_attempts) and all(a.get("usage_complete", False) for a in model_attempts),
             "reasoning_strategy": settings.agent.deep_reasoning_strategy if body.mode == "deep" else "default",

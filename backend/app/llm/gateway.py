@@ -243,14 +243,17 @@ class OpenAICompatibleGateway(LLMGateway):
                 continue
             function = call["function"]
             raw_arguments = function.get("arguments", "{}")
+            argument_error = None
             try:
                 arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
             except json.JSONDecodeError:
                 arguments = {}
                 protocol_error = "invalid_tool_arguments"
+                argument_error = "invalid_json"
             if not isinstance(arguments, dict):
                 arguments, protocol_error = {}, "invalid_tool_arguments"
-            calls.append(ToolCall(id=call.get("id") or str(uuid.uuid4()), name=function.get("name", ""), arguments=arguments))
+                argument_error = "object_required"
+            calls.append(ToolCall(id=call.get("id") or str(uuid.uuid4()), name=function.get("name", ""), arguments=arguments, argument_error=argument_error))
         usage = payload.get("usage", {})
         return ChatResponse(
             content=str(message.get("content") or ""), tool_calls=calls,
