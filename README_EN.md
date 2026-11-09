@@ -56,7 +56,7 @@ An [evidence-matched comparison](docs/AGENT_COMPARISON.md) (Chinese) now support
 
 A separate [harder eight-case pilot](docs/AGENT_CHALLENGES.md) scored 5/8, 5/8 and 4/8 respectively. The first [follow-up candidate](docs/AGENT_CHALLENGE_OPTIMIZATION.md) scored 5/8, 3/8 and 2/8 after tool-argument failures. The revised candidate uses three tools with direct arguments: all arms completed eight cases, with strict scores of 4/8, 6/8 and 3/8. GoldAgent successfully executed all five calculation calls, while labels, citations and a generated formula still had issues. Overall superiority is not established; neither candidate was deployed.
 
-The next [bounded answer-verification candidate](docs/ANSWER_VERIFICATION.md) checks numeric equalities and unambiguous tool values, repairs detected contradictions within the existing budget, and fixes Chat result assembly and failure persistence. Offline regression passes; this candidate has no new live-model result yet.
+The [bounded answer-verification candidate](docs/ANSWER_VERIFICATION.md) checks numeric equalities and unambiguous tool values, repairs detected contradictions within the existing budget, and fixes Chat result assembly and failure persistence. The November 9 live retest on the same eight cases scored 5/8, 4/8 and 4/8 for the LLM, generic agent and GoldAgent. All answers completed without argument-validation failures; GoldAgent caught and corrected one erroneous equation. Label and scorer-extraction limitations remain, with original scores preserved. Overall superiority is not established; this candidate was not deployed.
 
 ### Gold Market Dashboard
 
