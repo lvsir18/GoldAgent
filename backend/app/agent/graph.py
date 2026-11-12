@@ -168,6 +168,7 @@ class GoldAgentRuntime:
         selected_tools = [] if phase in {"synthesize", "quick_synthesize"} else [*self.tools.tools, self._complete_tool] if phase == "plan" else self.tools.tools
         usage = dict(state.get("usage", {}))
         performance = list(state.get("performance", []))
+        recovery_mode = None
         # One repair at most; it consumes the same run deadline and model-call
         # budget, and planning must leave a response for evidence synthesis.
         for attempt in range(2):
@@ -196,7 +197,7 @@ class GoldAgentRuntime:
                     "phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
                     "status": "cancelled" if isinstance(exc, asyncio.CancelledError) else "failed",
                     "attempts": len(request_attempts) or 1, "repair_attempt": attempt,
-                    "max_tokens": getattr(gateway, "max_tokens", None),
+                    "max_tokens": getattr(gateway, "max_tokens", None), "recovery_mode": recovery_mode,
                 })
                 raise
             step += max(0, len(request_attempts) - 1)
@@ -205,7 +206,7 @@ class GoldAgentRuntime:
             performance.append({"phase": phase, "duration_ms": round((time.perf_counter() - started) * 1000),
                 "input_chars": sum(len(str(m.content)) for m in messages), "finish_reason": response.finish_reason,
                 "repair_attempt": attempt, "response_issue": issue, "attempts": len(request_attempts) or 1,
-                "max_tokens": getattr(gateway, "max_tokens", None)})
+                "max_tokens": getattr(gateway, "max_tokens", None), "recovery_mode": recovery_mode})
             if tool_validation:
                 performance[-1]["tool_validation"] = tool_validation
             self.diagnostics["phases"].append(dict(performance[-1]))
@@ -224,6 +225,16 @@ class GoldAgentRuntime:
                     + json.dumps(tool_validation,ensure_ascii=False)
                     + "。按对应工具的参数定义修正；不要把所有字段包进未声明的calculation/operation对象，不得猜测缺失事实。") if tool_validation else ""
                 messages = [SystemMessage(content=str(messages[0].content) + "\n上一响应不符合本阶段协议或被截断，请重新生成。" + contract + detail), *messages[1:]]
+                if phase == "synthesize":
+                    # Spend the existing repair slot on visible prose instead
+                    # of repeating the same joint reasoning/output exhaustion.
+                    # Invalid drafts are never appended to this request.
+                    if hasattr(self.gateway, "for_phase"):
+                        gateway = self.gateway.for_phase("synthesize_repair")
+                    recovery_mode = "direct_answer"
+                    messages[0] = SystemMessage(content=str(messages[0].content)
+                        + "\n【最终回答纠正】直接给出简明正文，优先结论、必要证据和资料局限，通常不超过600字；"
+                        "不要重述研究计划、生成工具标签或声称未执行的查询已完成。资料不足就明确说明，不能补造事实。")
                 if phase == "plan" and response.finish_reason == "length" and hasattr(self.gateway, "for_phase"):
                     # Rebuild from the run gateway so the initial planning cap
                     # does not prevent one bounded increase for length repair.
@@ -233,7 +244,8 @@ class GoldAgentRuntime:
             return {"messages": [*state["messages"], AIMessage(content="本次研究请求未能正确完成，尚未生成可用结论。请重新发送问题或缩小研究范围；已获取的资料不代表完整分析。")],
                 "current_step": step, "usage": usage, "performance": performance, "status": "incomplete",
                 "termination_reason": issue if issue in {"textual_tool_protocol", "tools_during_synthesis", "truncated_plan_or_calls",
-                    "unregistered_tool", "invalid_tool_arguments", "empty_response", "missing_tool_calls"} else "invalid_model_response"}
+                    "unregistered_tool", "invalid_tool_arguments", "empty_response", "missing_tool_calls",
+                    "truncated_synthesis", "invalid_planning_control"} else "invalid_model_response"}
         await self._emit("run_progress", stage="llm_complete", step=step, message="模型响应完成，正在处理结果…")
         tool_calls = [
             {"id": call.id, "name": call.name, "args": call.arguments, "type": "tool_call"}
@@ -261,6 +273,8 @@ class GoldAgentRuntime:
         truncated = response.finish_reason in {"length", "content_filter", "repetition_truncation"}
         if truncated and (phase == "plan" or response.tool_calls):
             return "truncated_plan_or_calls"
+        if phase == "synthesize" and response.finish_reason in {"length", "repetition_truncation"}:
+            return "truncated_synthesis"
         allowed = {tool.name: tool for tool in tools}
         for call in response.tool_calls:
             if not isinstance(call.name, str) or call.name not in allowed:
@@ -277,6 +291,8 @@ class GoldAgentRuntime:
             return "empty_response"
         if response.finish_reason == "tool_calls" and not response.tool_calls:
             return "missing_tool_calls"
+        if phase == "plan" and not response.tool_calls and response.content.strip() != "READY":
+            return "invalid_planning_control"
         return None
 
     def _after_supervisor(self, state: GoldAgentState) -> str:

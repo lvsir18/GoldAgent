@@ -22,6 +22,7 @@ async def test_rephrased_search_without_new_evidence_leaves_a_synthesis_and_repa
     phases=[]
     planning="quick" if mode=="quick" else "plan"
     synthesis="quick_synthesize" if mode=="quick" else "synthesize"
+    synthesis_repair="synthesize_repair" if mode=="deep" else synthesis
     async def search(query):
         return {"query":query,"results":[] if empty else [{"document_id":"d","chunk_id":"c","content":"Only this evidence.","metadata":{"filename":"rules.md","page":1}}]}
     class Gateway:
@@ -31,14 +32,14 @@ async def test_rephrased_search_without_new_evidence_leaves_a_synthesis_and_repa
                     phases.append(phase)
                     if len(phases)<=2:
                         return ChatResponse(tool_calls=[ToolCall(str(len(phases)),"retrieve_financial_knowledge",{"query":f"rephrased {len(phases)}"})])
-                    assert phase==synthesis and tools==[]
+                    assert phase==(synthesis_repair if repair and len(phases)==4 else synthesis) and tools==[]
                     if repair and len(phases)==3:
                         return ChatResponse(content="<tool_call>invalid</tool_call>")
                     return ChatResponse(content="现有资料不足，不能补造缺失信息。" if empty else "根据现有资料完成分析。")
             return Phase()
     tool=StructuredTool.from_function(coroutine=search,name="retrieve_financial_knowledge",description="synthetic",args_schema=Query)
     state=await GoldAgentRuntime(AppSettings(agent={"research_mode":mode,"max_steps":4}),Gateway(),ToolRegistry([tool])).invoke(user_message="Review provided report",user_id="u",session_id="s")
-    assert phases==[planning,planning,synthesis]+([synthesis] if repair else [])
+    assert phases==[planning,planning,synthesis]+([synthesis_repair] if repair else [])
     assert state["status"]=="completed" and state["current_step"]==3+int(repair)
     assert state["synthesis_reason"]=="knowledge_no_new_evidence"
     assert state["termination_reason"]=="answer_completed"

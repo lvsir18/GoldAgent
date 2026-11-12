@@ -58,6 +58,8 @@ A separate [harder eight-case pilot](docs/AGENT_CHALLENGES.md) scored 5/8, 5/8 a
 
 The [bounded answer-verification candidate](docs/ANSWER_VERIFICATION.md) checks numeric equalities and unambiguous tool values, repairs detected contradictions within the existing budget, and fixes Chat result assembly and failure persistence. The November 9 live retest on the same eight cases scored 5/8, 4/8 and 4/8 for the LLM, generic agent and GoldAgent. All answers completed without argument-validation failures; GoldAgent caught and corrected one erroneous equation. Label and scorer-extraction limitations remain, with original scores preserved. Overall superiority is not established; this candidate was not deployed.
 
+The November 12 [deep-mode recovery fix](docs/DEEP_MODE_RECOVERY.md) (Chinese) validates planning completion signals. If final synthesis truncates or violates the protocol, its existing repair allowance switches off thinking to generate concise prose; persistent failure remains incomplete. Synthetic HTTP and API/SSE tests cover three consecutive turns in one session. No new live MiMo evaluation or running-container update was performed.
+
 ### Gold Market Dashboard
 
 AU0 price, period returns, source and trading-time metadata, candlesticks and key technical indicators in one view.

@@ -12,6 +12,8 @@ from src.settings import AppSettings
 def test_authenticated_research_report_and_tenant_boundaries(tmp_path, monkeypatch):
     class OfflineGateway:
         async def chat(self, messages, tools=None):
+            if any(tool.name == "complete_research" for tool in tools or []):
+                return ChatResponse(content="READY")
             return ChatResponse(content="这是离线测试研究结论，不包含实时行情。")
     monkeypatch.setattr(routes, "build_agent_runtime", lambda settings, **kwargs: GoldAgentRuntime(settings, OfflineGateway(), ToolRegistry([]), kwargs.get("checkpointer")))
     settings = AppSettings(database={"url": f"sqlite:///{tmp_path / 'trust.db'}"}, security={"demo_mode": True, "jwt_secret_key": "offline-test-secret"})

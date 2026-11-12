@@ -227,7 +227,8 @@ def comparison_diagnostics(diagnostics: dict, tools=()) -> dict:
     reasons = {"answer_completed", "model_call_limit", "run_deadline", "cancelled", "request_or_runtime_error",
         "textual_tool_protocol", "tools_during_synthesis", "truncated_plan_or_calls", "unregistered_tool",
         "invalid_tool_arguments", "empty_response", "missing_tool_calls", "invalid_model_response",
-        "length", "content_filter", "repetition_truncation", "protocol_error", "answer_consistency_failed"}
+        "length", "content_filter", "repetition_truncation", "protocol_error", "answer_consistency_failed",
+        "truncated_synthesis", "invalid_planning_control"}
     phases = []
     for row in diagnostics.get("phases", [])[:100]:
         phase = {key:value for key,value in row.items() if key in {
@@ -238,6 +239,8 @@ def comparison_diagnostics(diagnostics: dict, tools=()) -> dict:
         for key, allowed in (("finish_reason", {"stop", "tool_calls", *reasons}), ("response_issue", reasons)):
             value = row.get(key)
             phase[key] = value if value in allowed else "other" if value else None
+        if row.get("recovery_mode") == "direct_answer":
+            phase["recovery_mode"] = "direct_answer"
         validation=safe_diagnostics(row.get("tool_validation",[]),tools)
         if validation:
             phase["tool_validation"]=validation

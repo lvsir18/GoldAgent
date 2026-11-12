@@ -324,6 +324,8 @@ python -m evals.runners.compare baseline.json candidate.json
 
 后续加入[有界答案核验](docs/ANSWER_VERIFICATION.md)：检查有限数值等式和可对应的工具值，在原预算内纠正明确矛盾，并修复Chat结果整理及异常终态。11月9日同8题真实复测，LLM / 通用Agent / GoldAgent严格通过5 / 4 / 4题，全部完成；无参数校验失败，GoldAgent拦截并纠正一次错误等式。标签与评分提取仍有局限，原始分数保留；未证明整体优于基准，未部署。
 
+11月12日补充[深度模式失败恢复](docs/DEEP_MODE_RECOVERY.md)：严格校验规划结束信号，最终综合截断或协议失败时，在现有纠正额度内关闭推理、直接生成简明正文；持续失败保持未完成。已验证合成HTTP及同一历史会话连续三轮的API/SSE路径，未做新的真实MiMo复测，未更新运行容器。
+
 ## 关键工程取舍
 
 | 取舍 | 原因 |

@@ -111,7 +111,7 @@ class OpenAICompatibleGateway(LLMGateway):
             base_url=self.base_url, temperature=self.temperature,
             max_tokens=planning_limit if planning else self.max_tokens,
             timeout_seconds=self.timeout_seconds, bound_tools=None,
-            thinking="disabled" if planning or phase in {"quick", "quick_synthesize"} else "enabled", planning_max_tokens=self.planning_max_tokens)
+            thinking="disabled" if planning or phase in {"quick", "quick_synthesize", "synthesize_repair"} else "enabled", planning_max_tokens=self.planning_max_tokens)
         gateway._client = self._client
         return gateway
 
