@@ -29,11 +29,12 @@ def rescore(source: Path, output: Path, reason: str = "Apply current answer-only
     for row in records:
         old = row["score"]
         row["score"] = shared_answer_score(by_id[row["case_id"]], row["answer"], row["status"],
-                                           inputs["packets"][row["case_id"]], row["tool_calls"])
+                                           row.get("execution_input",{}).get("packet",inputs["packets"][row["case_id"]]), row["tool_calls"])
         if old != row["score"]:
             changes.append({"case_id": row["case_id"], "sample_id": row["sample_id"], "arm": row["arm"],
                             "old": old, "new": row["score"]})
-    report = paired_comparison(records, cases, manifest["repeats"], manifest["engine"])
+    from evals.agent_comparison import ARMS
+    report = paired_comparison(records, cases, manifest["repeats"], manifest["engine"], manifest.get("arms",ARMS))
     report["budget"] = before["budget"]  # Original generation usage; no new calls.
     scorer_files = {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
                     for name in ("evals/agent_comparison.py","evals/answer_values.py")}

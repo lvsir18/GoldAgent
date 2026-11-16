@@ -3,6 +3,7 @@ import re
 from ..llm.protocol import has_tool_protocol, strip_tool_protocol, PROTOCOL_NOTICE
 
 TOOL_NAMES = {
+    "calculate_financial_expression": "财务算术核算",
     "calculate_research_metrics": "研究数据计算",
     "calculate_holding_scenarios": "持仓情景计算",
     "calculate_return_path": "收益路径核算",

@@ -60,6 +60,8 @@ The [bounded answer-verification candidate](docs/ANSWER_VERIFICATION.md) checks 
 
 The November 12 [deep-mode recovery fix](docs/DEEP_MODE_RECOVERY.md) (Chinese) validates planning completion signals. If final synthesis truncates or violates the protocol, its existing repair allowance switches off thinking to generate concise prose; persistent failure remains incomplete. Synthetic HTTP and API/SSE tests cover three consecutive turns in one session. No new live MiMo evaluation or running-container update was performed.
 
+The November 16 [research-task evaluation](docs/AGENT_BENCHMARK_V2.md) (Chinese) adds 50 original synthetic task instances across 12 families, informed by FinQA, ConvFinQA, FinanceBench, FinSearchComp and the tau-bench family. Evidence-matched answering and tool acquisition are reported separately, with quick/deep modes and multi-turn histories generated independently by each arm. A bounded financial arithmetic tool is shared by both agents. Offline validation does not establish live-model superiority; earlier scores remain unchanged.
+
 ### Gold Market Dashboard
 
 AU0 price, period returns, source and trading-time metadata, candlesticks and key technical indicators in one view.

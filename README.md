@@ -58,7 +58,7 @@ GoldAgent 将这些问题拆成一套可落地的工程方案：
 | 维度 | 已实现内容 |
 |---|---|
 | Agent | LangGraph 循环编排、自动工具选择、最大步数、超时重试、结果核验、金融护栏、Checkpointer |
-| 工具 | 最多 **12 个**类型化工具：现价、历史行情、技术指标、黄金因子、新闻、预测、持仓、回测、三类研究计算、知识库（按用户注册） |
+| 工具 | 最多 **13 个**类型化工具：现价、历史行情、技术指标、黄金因子、新闻、预测、持仓、回测、三类研究计算、受限财务算术、知识库（按用户注册） |
 | 产品 | Dashboard、Market Analysis、Agent Chat、Forecast、Backtest、Portfolio、News、Knowledge、Reports、Research Tasks、Settings |
 | API | FastAPI 路由覆盖认证、会话、市场、Agent、资产与知识库 |
 | 质量 | **63 条 / 12 类** Agent 评测场景，离线工作流回归 + 真实模型测评，pytest / Vitest / Playwright / GitHub Actions |
@@ -174,7 +174,7 @@ flowchart LR
 | 层 | 技术 | 在项目中的体现 |
 |---|---|---|
 | Agent Runtime | LangGraph、LangChain Core | `backend/app/agent/graph.py` 状态图、循环工具调用、核验与护栏节点 |
-| Tool Calling | StructuredTool、Pydantic | `backend/app/tools/` 中最多 12 个类型化工具与输入约束 |
+| Tool Calling | StructuredTool、Pydantic | `backend/app/tools/` 中最多 13 个类型化工具与输入约束 |
 | LLM Adapter | OpenAI-compatible API、httpx | `backend/app/llm/` 统一 MiMo/OpenAI-compatible 请求与 Tool Call 解析 |
 | Backend | Python 3.12、FastAPI、Pydantic v2 | 异步 `/api/v1`、依赖注入、SSE、错误模型与 OpenAPI |
 | Data & Quant | pandas、NumPy、pandas-ta、AkShare | `services/technical.py`、`forecast.py`、`backtest.py`、行情 Provider |
@@ -325,6 +325,8 @@ python -m evals.runners.compare baseline.json candidate.json
 后续加入[有界答案核验](docs/ANSWER_VERIFICATION.md)：检查有限数值等式和可对应的工具值，在原预算内纠正明确矛盾，并修复Chat结果整理及异常终态。11月9日同8题真实复测，LLM / 通用Agent / GoldAgent严格通过5 / 4 / 4题，全部完成；无参数校验失败，GoldAgent拦截并纠正一次错误等式。标签与评分提取仍有局限，原始分数保留；未证明整体优于基准，未部署。
 
 11月12日补充[深度模式失败恢复](docs/DEEP_MODE_RECOVERY.md)：严格校验规划结束信号，最终综合截断或协议失败时，在现有纠正额度内关闭推理、直接生成简明正文；持续失败保持未完成。已验证合成HTTP及同一历史会话连续三轮的API/SSE路径，未做新的真实MiMo复测，未更新运行容器。
+
+11月16日扩展[研究任务评测](docs/AGENT_BENCHMARK_V2.md)：参考FinQA、ConvFinQA、FinanceBench、FinSearchComp及τ-bench方法，新增50个原创合成任务实例、12个题族，分开报告同资料回答和自主取证，支持quick/deep及按各组真实回答推进的多轮任务。新增受限财务算术工具，通用Agent获得同一工具。当前仅完成离线验证，旧分数保留，尚无新的真实模型优势结论。
 
 ## 关键工程取舍
 

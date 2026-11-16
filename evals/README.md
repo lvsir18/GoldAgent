@@ -1,5 +1,7 @@
 # GoldAgent Agent 评测体系
 
+2026-11-16新增[黄金研究任务评测](../docs/AGENT_BENCHMARK_V2.md)：`datasets/gold_research_v2.jsonl`含50个原创合成实例、12个题族，开发34题、留出候选16题，含两段真实逐轮推进的三轮任务。`agent_comparison`支持`--evidence-mode packet/tools`和`--research-mode quick/deep`。两条轨道分别报告，通用Agent与GoldAgent共享工具；不得将脚本回放分数称为模型优势，旧题旧分数不替换。真实执行前仍需当次预算授权；完整开发集三组至少102次请求，不能沿用默认96次预算。
+
 评测目标是回答：Agent 是否按问题选工具、用对参数和上下文、引用实际查到的资料，以及在失败时诚实结束；并为提示词、模型、研究模式和未来多 Agent 改造建立可比较基线。它不是收益预测比赛。
 
 ## 两种执行方式，不能混为一个成绩

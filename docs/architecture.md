@@ -78,6 +78,7 @@ FastAPI 为每次请求构建可用工具集合，并把工具描述与 Pydantic
 | `analyze_portfolio` | 持仓 PnL、盈亏平衡与风险信息 | “我的积存金持仓盈亏多少？” |
 | `run_backtest` | 含交易成本、避免未来函数的策略回测 | “均线策略历史表现如何？” |
 | `calculate_holding_scenarios` | 给定元/克价格的持仓情景及假设卖出费用 | “按指定情景测算盈亏和净回款” |
+| `calculate_financial_expression` | 受限Decimal算术；来源与声明单位需另行核对 | “按表格算增长率、加权成本或显式换算” |
 | `calculate_return_path` | 完整收盘路径、复利及信号滞后参考 | “核对报告中的收益路径” |
 | `compare_reported_model_errors` | 已声明共同样本的报告误差比例与失败覆盖 | “核对模型比较报告” |
 | `retrieve_financial_knowledge` | 用户隔离的知识库检索，按需注册 | “根据我上传的研报回答” |

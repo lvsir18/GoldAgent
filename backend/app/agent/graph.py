@@ -303,7 +303,7 @@ class GoldAgentRuntime:
 
     async def _execute_tools(self, state: GoldAgentState) -> dict[str, Any]:
         last = state["messages"][-1]
-        readonly = {"get_gold_spot_price", "get_market_history", "calculate_technical_indicators", "search_financial_news", "forecast_gold_price", "analyze_portfolio", "run_backtest", "retrieve_financial_knowledge", "analyze_gold_factors", "calculate_holding_scenarios", "calculate_return_path", "compare_reported_model_errors"}
+        readonly = {"get_gold_spot_price", "get_market_history", "calculate_technical_indicators", "search_financial_news", "forecast_gold_price", "analyze_portfolio", "run_backtest", "retrieve_financial_knowledge", "analyze_gold_factors", "calculate_holding_scenarios", "calculate_return_path", "compare_reported_model_errors", "calculate_financial_expression"}
         calls = getattr(last, "tool_calls", [])
         keys = {(r["tool"], json.dumps(r.get("arguments", {}), sort_keys=True, default=str)) for r in state.get("tool_results", []) if not r.get("error")}
         domain_calls = [c for c in calls if c["name"] != "complete_research"]

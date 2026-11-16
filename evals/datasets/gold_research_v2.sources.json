@@ -1,0 +1,17 @@
+{
+  "dataset": "gold_research_v2.jsonl",
+  "version": "2026-11-16",
+  "origin": "Original synthetic GoldAgent tasks; methodology references only. No upstream questions, answers, PDFs or personal data copied.",
+  "instances": 50,
+  "families": 12,
+  "development": {"instances": 34, "families": 8, "episodes": 2},
+  "holdout_candidates": {"instances": 16, "families": 4, "status": "Public authored candidates, not sealed or contamination-free evidence"},
+  "generator": "evals/research_cases.py",
+  "references": [
+    {"name": "FinQA", "url": "https://github.com/czyssrs/FinQA", "readme_blob_sha": "8fc89f8402714c39385a80c3d7d5e947ae27fcab", "use": "Financial tables, explicit arithmetic and execution-grounded validation", "upstream_data_imported": false},
+    {"name": "ConvFinQA", "url": "https://github.com/czyssrs/ConvFinQA", "readme_blob_sha": "b48c4e5bcf72688cc10308c126fd2937ab4f2d22", "use": "Consecutive questions depending on previous answers", "upstream_data_imported": false},
+    {"name": "FinanceBench", "url": "https://github.com/patronus-ai/financebench", "readme_blob_sha": "bed5639eaeb17f93a818f55b99d03b398a469864", "use": "Separate supplied evidence from document retrieval; evidence and source review", "upstream_data_imported": false},
+    {"name": "FinSearchComp", "url": "https://github.com/randomtutu/FinSearchComp", "readme_blob_sha": "25648096534c0d7982222de0d397a98ab2f6b23c", "use": "Time-sensitive fetching and source reconciliation", "upstream_data_imported": false},
+    {"name": "tau-bench family", "url": "https://github.com/sierra-research/tau2-bench", "readme_blob_sha": "9c0f4f74fec6fdca94f1f48e12ab72e538b80a7d", "use": "Scripted multi-turn tool interaction, frozen task conditions and whole-episode success", "upstream_data_imported": false}
+  ]
+}

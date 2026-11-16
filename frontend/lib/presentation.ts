@@ -33,6 +33,7 @@ const tools: Record<string, [string, string]> = {
   calculate_holding_scenarios: ["持仓情景计算", "Holding scenarios"],
   calculate_return_path: ["收益路径核算", "Return path audit"],
   compare_reported_model_errors: ["模型误差核算", "Model error comparison"],
+  calculate_financial_expression: ["财务算术核算", "Financial arithmetic"],
   get_gold_spot_price: ["获取黄金现价", "Gold spot price"],
   get_market_history: ["获取历史行情", "Market history"],
   calculate_technical_indicators: ["计算技术指标", "Technical indicators"],

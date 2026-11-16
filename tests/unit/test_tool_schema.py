@@ -27,6 +27,7 @@ def test_registry_exposes_bounded_typed_tools(market_frame, source_metadata):
         "analyze_portfolio", "calculate_technical_indicators", "forecast_gold_price",
         "get_gold_spot_price", "get_market_history", "run_backtest", "search_financial_news",
         "calculate_holding_scenarios", "calculate_return_path", "compare_reported_model_errors",
+        "calculate_financial_expression",
     }
     assert registry.get("get_market_history").args_schema.model_json_schema()["properties"]["limit"]["maximum"] == 500
 

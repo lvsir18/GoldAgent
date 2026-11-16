@@ -21,10 +21,11 @@ from .schemas import (
     BacktestToolQuery,
     KnowledgeQuery,
     GoldFactorsQuery,
-    HoldingScenariosQuery, ReturnPathQuery, ModelErrorComparisonQuery,
+    HoldingScenariosQuery, ReturnPathQuery, ModelErrorComparisonQuery, FinancialArithmeticQuery,
 )
 from ..rag.service import KnowledgeService
 from ..schemas.backtest import BacktestRequest
+from ..services.financial_arithmetic import FinancialArithmeticService
 
 
 class ToolRegistry:
@@ -69,6 +70,10 @@ def build_tool_registry(
 ) -> ToolRegistry:
     services = container or build_container()
     timeout = services.settings.agent.tool_timeout_seconds
+
+    async def calculate_financial_expression(expression: str, unit: str) -> dict:
+        """Calculate bounded numeric + - * / expressions, parentheses and percent literals from user/evidence values. For table growth rates, weighted costs and explicit unit conversions outside dedicated holding/return/model tools. No code, variables, functions or powers. Percent output requires explicit *100. Units are caller-declared, not dimensionally verified. No live quotes, forecasts, probabilities or trades."""
+        return FinancialArithmeticService().calculate(expression, unit)
 
     async def get_gold_spot_price(symbol: str = "AU0", market: str = "CN", period: str = "3y") -> dict:
         """Get the latest gold price and truthful source/freshness metadata. Not needed when the user supplies the calculation price or another requested tool already provides it."""
@@ -163,6 +168,7 @@ def build_tool_registry(
         ("calculate_holding_scenarios", calculate_holding_scenarios, HoldingScenariosQuery),
         ("calculate_return_path", calculate_return_path, ReturnPathQuery),
         ("compare_reported_model_errors", compare_reported_model_errors, ModelErrorComparisonQuery),
+        ("calculate_financial_expression", calculate_financial_expression, FinancialArithmeticQuery),
     ]
     if services.factors is not None:
         async def analyze_gold_factors(symbol="AU0", market="CN", period="3y", window=126, as_of=None):

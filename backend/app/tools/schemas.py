@@ -41,6 +41,11 @@ class MarketQuery(BaseModel):
     period: MarketPeriod = Field(default="3y", pattern=r"^([1-9]\d*(y|mo|w|d)|all)$", description="Daily-history lookback: 30d=30 calendar days, 2w=2 weeks, 1mo=1 month, 3y=3 years, all=all available history. Legacy 1m is accepted as one month, not one minute.")
 
 
+class FinancialArithmeticQuery(CalculationInput):
+    expression: str = Field(min_length=1, max_length=240, description="Numeric literals, parentheses, + - * / and percentage literals only. No names, code, functions or powers. Use sourced inputs; a percent output needs explicit multiplication by 100.")
+    unit: Literal["number", "CNY", "CNY/g", "USD/oz", "g", "percent", "ratio", "count"] = Field(description="Declared output unit, not inferred or dimensionally verified.")
+
+
 class MarketHistoryQuery(MarketQuery):
     limit: int = Field(default=120, ge=5, le=500)
 
