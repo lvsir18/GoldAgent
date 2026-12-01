@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.app.agent.graph import GoldAgentRuntime
 from backend.app.core.citations import cited_urls
+from backend.app.core.arithmetic import check_numeric_equalities
 from backend.app.llm.base import ChatResponse, ToolCall
 from backend.app.llm.protocol import has_tool_protocol
 from backend.app.tools.registry import ToolRegistry
@@ -161,7 +162,8 @@ async def evidence_packet(case, settings):
 def shared_answer_score(case: ComparisonCase, answer: str, status: str, packet: dict | None = None, tool_results: list[dict] | None = None) -> dict:
     """No rewards for calling GoldAgent tools or using its internal nodes."""
     checks = {"completed": status == "completed", "nonempty": bool(answer.strip()),
-              "protocol_clean": not has_tool_protocol(answer)}
+              "protocol_clean": not has_tool_protocol(answer),
+              "arithmetic_consistent": not check_numeric_equalities(answer)["issues"]}
     wording = normalize(answer).replace("不可执行","不能执行")
     for i, pattern in enumerate(case.answer_patterns):
         checks[f"required_{i}"] = bool(re.search(pattern,wording,re.I))
@@ -284,15 +286,21 @@ def comparison_diagnostics(diagnostics: dict, tools=()) -> dict:
     phases = []
     for row in diagnostics.get("phases", [])[:100]:
         phase = {key:value for key,value in row.items() if key in {
-            "duration_ms", "repair_attempt", "attempts", "max_tokens", "input_chars"}
+            "duration_ms", "repair_attempt", "attempts", "max_tokens", "input_chars",
+            "context_history_chars", "context_evidence_chars", "history_omitted_messages",
+            "response_content_chars", "response_tool_call_count", "completion_tokens", "reasoning_tokens"}
             and isinstance(value, (int, float)) and not isinstance(value, bool)}
         phase["phase"] = row.get("phase") if row.get("phase") in {
             "quick", "quick_synthesize", "plan", "synthesize", "llm", "generic", "llm_evidence", "llm_user_only"} else "unknown"
         for key, allowed in (("finish_reason", {"stop", "tool_calls", *reasons}), ("response_issue", reasons)):
             value = row.get(key)
             phase[key] = value if value in allowed else "other" if value else None
-        if row.get("recovery_mode") == "direct_answer":
-            phase["recovery_mode"] = "direct_answer"
+        if row.get("recovery_mode") in {"direct_answer", "native_planning"}:
+            phase["recovery_mode"] = row["recovery_mode"]
+        if row.get("context_mode") in {"evidence", "evidence_repair"}:
+            phase["context_mode"] = row["context_mode"]
+        if type(row.get("history_truncated")) is bool:
+            phase["history_truncated"] = row["history_truncated"]
         validation=safe_diagnostics(row.get("tool_validation",[]),tools)
         if validation:
             phase["tool_validation"]=validation

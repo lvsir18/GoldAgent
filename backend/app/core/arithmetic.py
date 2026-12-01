@@ -67,9 +67,12 @@ def check_numeric_equalities(answer: str) -> dict:
         if re.search(r"错式|错误(?:示例|公式|算式)|不成立|incorrect|wrong|not\s+equal",line,re.I):
             continue
         line=re.sub(r"https?://\S+","",line)
+        # A Markdown bullet is not a unary minus; signed literals remain intact.
+        line=re.sub(r"^\s*[-+*]\s+", "", line)
         line=re.sub(r"\*\*(.+?)\*\*",r"\1",line).replace('`','')
         line=line.translate(str.maketrans({'×':'*','÷':'/','−':'-','＋':'+','＝':'=','（':'(','）':')','％':'%'}))
         line=re.sub(r"(?<=[0-9]),(?=[0-9]{3}(?:\D|$))","",line)
+        line=re.sub(r"(?<=[0-9])(?:…|\.{3})\s*(?=%)", "", line)
         cursor=0
         while (match:=EQUALITY.search(line,cursor)) is not None:
             end=match.end()

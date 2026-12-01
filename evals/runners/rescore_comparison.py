@@ -37,7 +37,8 @@ def rescore(source: Path, output: Path, reason: str = "Apply current answer-only
     report = paired_comparison(records, cases, manifest["repeats"], manifest["engine"], manifest.get("arms",ARMS))
     report["budget"] = before["budget"]  # Original generation usage; no new calls.
     scorer_files = {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-                    for name in ("evals/agent_comparison.py","evals/answer_values.py")}
+                    for name in ("evals/agent_comparison.py","evals/answer_values.py",
+                                 "backend/app/core/citations.py","backend/app/core/arithmetic.py")}
     audit = {"reason": reason,
              "source_directory": source.name, "generation_manifest": manifest,
              "source_runs_sha256": hashlib.sha256(raw_runs).hexdigest(),
