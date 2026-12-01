@@ -40,6 +40,42 @@ async function mockApi(page: Page) {
 test.beforeEach(async ({ page }) => mockApi(page));
 
 for (const locale of ["zh", "en"] as const) {
+  test(`conversation history follows latest messages and survives reload (${locale})`, async ({ page }) => {
+    await page.addInitScript(value => localStorage.setItem("goldagent.locale", value), locale);
+    const earlier = {id:"earlier",title:"较早会话",status:"active",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"};
+    const newer = {...earlier,id:"newer",title:"较新会话",created_at:"2026-01-02T00:00:00Z",updated_at:"2026-01-02T00:00:00Z"};
+    let continued = false;
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    await page.route("**/api/v1/sessions", route => ok(route, continued ? [earlier, newer] : [newer, earlier]));
+    await page.route("**/api/v1/sessions/earlier/messages", route => ok(route, [{id:"old-message",role:"assistant",content:"合成历史回答",created_at:earlier.created_at}]));
+    await page.route("**/api/v1/chat/stream", async route => {
+      expect(route.request().postDataJSON().session_id).toBe("earlier");
+      continued = true;
+      await gate;
+      return route.fulfill({status:200,contentType:"text/event-stream",body:'event: answer_delta\ndata: {"delta":"合成跟进回答"}\n\nevent: run_finished\ndata: {"run_id":"fixture","session_id":"earlier","status":"completed"}\n\n'});
+    });
+    // The running indicator extends the accessible name; the session title is stable.
+    const rows = page.locator('aside button[title="较早会话"], aside button[title="较新会话"]');
+    await page.goto("/chat");
+    await page.getByRole("button", {name:locale === "zh" ? "会话历史" : "History",exact:true}).click();
+    await expect(rows).toHaveText(["较新会话", "较早会话"]);
+    await rows.filter({hasText:"较早会话"}).click();
+    await expect(page.getByText("合成历史回答", {exact:true})).toBeVisible();
+    await expect(rows).toHaveText(["较新会话", "较早会话"]);
+    await page.getByRole("textbox").fill("继续离线对话");
+    await page.getByRole("button", {name:locale === "zh" ? "发送" : "Send",exact:true}).click();
+    await expect(page.getByRole("button", {name:locale === "zh" ? "停止" : "Stop",exact:true})).toBeVisible();
+    await expect(rows).toHaveText(["较早会话", "较新会话"]);
+    finish();
+    await expect(page.getByText("合成跟进回答", {exact:true})).toBeVisible();
+    await page.reload();
+    await page.getByRole("button", {name:locale === "zh" ? "会话历史" : "History",exact:true}).click();
+    await expect(rows).toHaveText(["较早会话", "较新会话"]);
+  });
+}
+
+for (const locale of ["zh", "en"] as const) {
   test(`old conversation survives model timeout and can retry (${locale})`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem("goldagent.locale", value), locale);
     await page.route("**/api/v1/sessions", route => ok(route, [{id:"old-session",title:"离线历史会话",status:"active",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}]));

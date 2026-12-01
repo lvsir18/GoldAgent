@@ -3,7 +3,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "@/stores/chat";
 import { useAuthStore } from "@/stores/auth";
-import { streamChat } from "@/services/api/chat";
+import { sessionsApi, streamChat } from "@/services/api/chat";
 
 vi.mock("@/services/api/chat", () => ({
   sessionsApi: { create: vi.fn(async () => ({id:"s1",title:"Question"})), list: vi.fn(async () => [{id:"s1",title:"Question"}]), messages: vi.fn(async () => []) },
@@ -17,6 +17,28 @@ function View() {
 }
 
 describe("route-independent chat runtime", () => {
+  it("moves a continued conversation first while running and keeps server order after refresh", async () => {
+    const old = {id:"old",title:"Earlier",status:"active",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"};
+    const newer = {...old,id:"newer",title:"Later",created_at:"2026-01-02T00:00:00Z",updated_at:"2026-01-02T00:00:00Z"};
+    useChatStore.setState({sessions:[newer, old],sessionId:"newer"});
+    await useChatStore.getState().select("old");
+    expect(useChatStore.getState().sessions.map(s => s.id)).toEqual(["newer","old"]);
+    let finish!: () => void;
+    vi.mocked(streamChat).mockImplementation(async (_, id, emit) => {
+      expect(id).toBe("old");
+      await new Promise<void>(resolve => { finish = resolve; });
+      emit("run_finished", {run_id:"r1",session_id:"old",status:"completed"});
+    });
+    vi.mocked(sessionsApi.list).mockResolvedValueOnce([old, newer]);
+    const execution = useChatStore.getState().send("Follow-up", "quick");
+    expect(useChatStore.getState().busy).toBe(true);
+    expect(useChatStore.getState().sessions.map(s => s.id)).toEqual(["old","newer"]);
+    finish(); await execution;
+    await Promise.resolve();
+    expect(useChatStore.getState().sessions.map(s => s.id)).toEqual(["old","newer"]);
+    expect(useChatStore.getState().sessionId).toBe("old");
+  });
+
   it("keeps a stable error code and the old conversation after model timeout", async () => {
     useChatStore.setState({ sessionId: "old-session", messages: [{role:"assistant",content:"old answer"}] });
     vi.mocked(streamChat).mockImplementation(async (_, sessionId, emit) => {

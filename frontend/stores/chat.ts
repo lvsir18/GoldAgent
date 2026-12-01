@@ -83,6 +83,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         set(state => ({ sessionId: id, sessions: [session, ...state.sessions.filter(s => s.id !== id)] }));
       }
       if (abort.signal.aborted) throw new DOMException("Stopped", "AbortError");
+      set(state => {
+        const active = state.sessions.find(session => session.id === id);
+        return active ? { sessions: [active, ...state.sessions.filter(session => session.id !== id)] } : {};
+      });
       await streamChat(question, id, (event, payload) => {
         if (!current()) return;
         if (event === "run_started") set({ runId: String(payload.run_id ?? ""), progress: { stage: "starting" } });

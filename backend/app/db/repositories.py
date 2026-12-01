@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import AgentRun, MessageRecord, PortfolioRecord, SessionRecord, ToolCallRecord, User
@@ -38,7 +38,16 @@ class SessionRepository:
         return record
 
     async def list(self, limit: int = 50) -> list[SessionRecord]:
-        query = select(SessionRecord).where(SessionRecord.user_id == self.user_id).order_by(SessionRecord.updated_at.desc()).limit(limit)
+        # Read the actual message time so older rows with stale parent timestamps
+        # sort correctly too. Opening or renaming a conversation is not a turn.
+        last_message_at = (
+            select(func.max(MessageRecord.created_at))
+            .where(MessageRecord.session_id == SessionRecord.id)
+            .correlate(SessionRecord).scalar_subquery()
+        )
+        activity_at = func.coalesce(last_message_at, SessionRecord.created_at)
+        query = (select(SessionRecord).where(SessionRecord.user_id == self.user_id)
+            .order_by(activity_at.desc(), SessionRecord.created_at.desc(), SessionRecord.id.desc()).limit(limit))
         return list((await self.session.scalars(query)).all())
 
     async def get(self, session_id: str) -> SessionRecord | None:
@@ -62,9 +71,12 @@ class SessionRepository:
         return list((await self.session.scalars(query)).all())
 
     async def add_message(self, session_id: str, role: str, content: str, intent: str | None = None) -> MessageRecord:
-        if not await self.get(session_id):
+        conversation = await self.get(session_id)
+        if conversation is None:
             raise ValueError("Session not found")
-        record = MessageRecord(session_id=session_id, role=role, content=content, intent=intent, created_at=datetime.now(timezone.utc))
+        created_at = datetime.now(timezone.utc)
+        record = MessageRecord(session_id=session_id, role=role, content=content, intent=intent, created_at=created_at)
+        conversation.updated_at = created_at
         self.session.add(record)
         await self.session.flush()
         return record
