@@ -326,7 +326,7 @@ python -m evals.runners.compare baseline.json candidate.json
 
 11月12日补充[深度模式失败恢复](docs/DEEP_MODE_RECOVERY.md)：严格校验规划结束信号，最终综合截断或协议失败时，在现有纠正额度内关闭推理、直接生成简明正文；持续失败保持未完成。已验证合成HTTP及同一历史会话连续三轮的API/SSE路径，未做新的真实MiMo复测，未更新运行容器。
 
-11月16日扩展[研究任务评测](docs/AGENT_BENCHMARK_V2.md)：参考FinQA、ConvFinQA、FinanceBench、FinSearchComp及τ-bench方法，新增50个原创合成任务实例、12个题族，分开报告同资料回答和自主取证，支持quick/deep及按各组真实回答推进的多轮任务。新增受限财务算术工具，通用Agent获得同一工具。当前仅完成离线验证，旧分数保留，尚无新的真实模型优势结论。
+11月16日扩展[研究任务评测](docs/AGENT_BENCHMARK_V2.md)：参考FinQA、ConvFinQA、FinanceBench、FinSearchComp及τ-bench方法，新增50个原创合成任务实例、12个题族，分开报告同资料回答和自主取证，支持quick/deep及按各组真实回答推进的多轮任务。新增受限财务算术工具，通用Agent获得同一工具。[10题真实MiMo试测](docs/AGENT_BENCHMARK_V2_PILOT.md)完成后修复了跨组评分误判；[统一重评分与解释纠错](docs/SCORER_AND_ANSWER_REPAIR.md)保留原始回答、零新增付费调用重算6轮150份记录，最新10题为普通LLM 4/10、通用Agent 10/10、GoldAgent 9/10。评分变化不代表新代码能力提升，仍有事实漏检且尚无GoldAgent优于同工具基线的证据；解释纠错优化已通过离线回归，待真实复测。
 
 ## 关键工程取舍
 
