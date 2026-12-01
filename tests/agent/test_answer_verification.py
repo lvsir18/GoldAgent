@@ -49,3 +49,46 @@ async def test_inconsistent_formula_is_repaired_once_or_ends_incomplete(mode,out
     assert len(state["tool_results"])==1
     assert all('0.9' not in str(m.content) for m in state['messages'] if m.type=='ai')
     assert runtime.answer_drafts[0]['content']==BAD
+
+
+@pytest.mark.parametrize('mode',['quick','deep'])
+@pytest.mark.parametrize('outcome',['fixed','persistent','no_budget'])
+async def test_arithmetic_repair_uses_verified_steps_without_replaying_rejected_draft(mode,outcome):
+    from backend.app.services.financial_arithmetic import FinancialArithmeticService
+    from backend.app.tools.schemas import FinancialArithmeticQuery
+    bad='加权成本：610元/克。(10*593+5*644)/(10+5)=9190/15=610元/克。 REJECTED_DRAFT_CANARY'
+    good='加权成本：610元/克。(10*593+5*644)/(10+5)=9150/15=610元/克。来源：https://example.com/synthetic'
+    phases=[]
+    async def calculate(expression,unit):
+        return FinancialArithmeticService().calculate(expression,unit)
+    class Gateway:
+        def for_phase(self,phase):
+            class Phase:
+                async def chat(self,messages,tools=None):
+                    phases.append(phase)
+                    if len(phases)==1:
+                        calls=[ToolCall('math','calculate_financial_expression',{'expression':'(10*593+5*644)/(10+5)','unit':'CNY/g'})]
+                        if mode=='deep': calls.append(ToolCall('done','complete_research',{}))
+                        return ChatResponse(tool_calls=calls,completion_tokens=2)
+                    if len(phases)==2:
+                        assert '9150' in str(messages[0].content)
+                        return ChatResponse(content=bad,completion_tokens=3)
+                    assert tools==[]
+                    assert 'REJECTED_DRAFT_CANARY' not in str([m.content for m in messages])
+                    assert '9150' in str(messages[0].content) and '610' in str(messages[0].content)
+                    assert phase==('quick_synthesize' if mode=='quick' else 'synthesize_repair')
+                    return ChatResponse(content=good if outcome=='fixed' else bad,completion_tokens=5)
+            return Phase()
+    tool=StructuredTool.from_function(coroutine=calculate,name='calculate_financial_expression',description='synthetic',args_schema=FinancialArithmeticQuery)
+    runtime=GoldAgentRuntime(AppSettings(agent={'research_mode':mode,'max_steps':2 if outcome=='no_budget' else 3}),Gateway(),ToolRegistry([tool]))
+    state=await runtime.invoke(user_message='核算合成加权成本并保留来源：https://example.com/synthetic',user_id='synthetic',session_id='repair')
+    assert state['current_step']==len(phases)==(2 if outcome=='no_budget' else 3)
+    assert state['status']==('completed' if outcome=='fixed' else 'incomplete')
+    assert 'REJECTED_DRAFT_CANARY' not in state['final_answer']
+    assert all('REJECTED_DRAFT_CANARY' not in str(m.content) for m in state['messages'] if m.type=='ai')
+    assert runtime.answer_drafts[0]['content']==bad
+    if outcome=='fixed':
+        assert state['usage']['completion_tokens']==10
+        assert 'https://example.com/synthetic' in state['final_answer']
+    else:
+        assert state['termination_reason']=='answer_consistency_failed'

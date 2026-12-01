@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from backend.app.agent.graph import GoldAgentRuntime
 from backend.app.agent.context import tool_context, bounded_history
+from backend.app.agent.synthesis import synthesis_observations
 from backend.app.llm.base import ChatResponse, ToolCall
 from backend.app.tools.registry import ToolRegistry
 from src.settings import AppSettings
@@ -110,7 +111,8 @@ async def test_completion_signal_saves_a_model_round_without_skipping_evidence()
                         parent.phases.append(phase)
                         assert "complete_research" in [t.name for t in tools]
                         return ChatResponse(tool_calls=[ToolCall(id="price",name="fixture",arguments={}),ToolCall(id="done",name="complete_research",arguments={})])
-                    assert any(isinstance(m,ToolMessage) and '"price":520' in m.content for m in messages)
+                    assert not any(isinstance(m,ToolMessage) for m in messages)
+                    assert any(item["output"]["price"] == 520 for item in synthesis_observations(messages))
                     return await fallback.chat(messages,tools)
             return Call()
     gateway = BatchedGateway()

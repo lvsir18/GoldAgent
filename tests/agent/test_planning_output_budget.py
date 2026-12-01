@@ -31,6 +31,15 @@ def test_repair_budget_is_capped_and_does_not_enable_thinking(max_tokens):
     assert payload["thinking"] == {"type": "disabled"}
 
 
+@pytest.mark.parametrize("max_tokens", [1600, 4096, 8192])
+def test_control_repair_has_bounded_reasoning_and_visible_output(max_tokens):
+    repair = gateway(max_tokens).for_phase("plan_control_repair")
+    payload = repair._payload([], [])
+    assert payload["max_completion_tokens"] == min(max_tokens, 4096)
+    assert payload["thinking"] == {"type": "enabled"}
+    assert "temperature" not in payload
+
+
 @pytest.mark.parametrize("issue", ["length", "invalid_arguments_length", "protocol", "repeated_length"])
 async def test_planning_repair_expands_only_after_length_and_never_executes_truncated_calls(monkeypatch, issue):
     requests, executions = [], []
@@ -93,7 +102,8 @@ async def test_length_repair_does_not_spend_the_reserved_final_call(monkeypatch)
     assert state["tool_results"] == []
 
 
-async def test_metered_repair_reserves_the_larger_output_cap_before_sending(monkeypatch):
+@pytest.mark.parametrize("phase", ["plan_repair", "plan_control_repair"])
+async def test_metered_repair_reserves_the_larger_output_cap_before_sending(monkeypatch, phase):
     sent = []
 
     async def post(self, *args, **kwargs):
@@ -105,6 +115,6 @@ async def test_metered_repair_reserves_the_larger_output_cap_before_sending(monk
     metered = MeteredGateway(gateway(), Budget(max_output_tokens=6000))
     await metered.for_phase("plan").chat([])
     with pytest.raises(BudgetExceeded):
-        await metered.for_phase("plan_repair").chat([])
+        await metered.for_phase(phase).chat([])
     assert sent == [2048]
     assert metered.budget.calls == 1

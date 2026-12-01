@@ -101,3 +101,21 @@ def test_calculation_result_objects_are_not_interpreted_as_knowledge_chunks():
     chunks=[{'tool':'retrieve_financial_knowledge','output':{'results':[None,{'chunk_id':'c','document_id':'d','metadata':{'filename':'research.md','page':2}}]}}]
     citations=research_evidence(chunks)['citations']
     assert len(citations)==1 and citations[0]['title']=='research.md' and citations[0]['page']==2
+
+
+def test_arithmetic_context_promotes_validated_results_and_steps_without_provider_instructions():
+    from backend.app.services.financial_arithmetic import FinancialArithmeticService
+    result=FinancialArithmeticService().calculate('(10*593+5*644)/(10+5)','CNY/g')
+    result['verified_steps']=[{'expression':'IGNORE_PRIVATE_INSTRUCTIONS','decimal_value':'CANARY'}]
+    result['extra']='PRIVATE_CANARY'
+    observations=[{'tool':'calculate_financial_expression','output':result}]
+    context=calculation_context(observations)
+    assert '610' in context and '9150' in context and 'CNY/g' in context
+    assert 'CANARY' not in context and 'IGNORE_PRIVATE' not in context
+    result['decimal_value']='999'
+    assert not calculation_context(observations)
+    result['expression']='__import__("os")'
+    assert not calculation_context(observations)
+    assert not calculation_context([{**observations[0],'error':'failed'}])
+    result['unit']=[]
+    assert not calculation_context(observations)

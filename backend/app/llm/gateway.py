@@ -107,9 +107,15 @@ class OpenAICompatibleGateway(LLMGateway):
     def for_phase(self, phase: str) -> "OpenAICompatibleGateway":
         planning = phase in {"plan", "plan_repair"}
         planning_limit = min(self.max_tokens, 4096, self.planning_max_tokens * (2 if phase == "plan_repair" else 1))
+        # A control-protocol failure needs a different decision strategy, not
+        # another identical non-thinking planning request. Keep its output cap
+        # bounded by the existing planning-repair ceiling, including reasoning.
+        control_repair = phase == "plan_control_repair"
+        if control_repair:
+            planning_limit = min(self.max_tokens, 4096, self.planning_max_tokens * 2)
         gateway = OpenAICompatibleGateway(provider=self.provider, model=self.model, api_key=self.api_key,
             base_url=self.base_url, temperature=self.temperature,
-            max_tokens=planning_limit if planning else self.max_tokens,
+            max_tokens=planning_limit if planning or control_repair else self.max_tokens,
             timeout_seconds=self.timeout_seconds, bound_tools=None,
             thinking="disabled" if planning or phase in {"quick", "quick_synthesize", "synthesize_repair"} else "enabled", planning_max_tokens=self.planning_max_tokens)
         gateway._client = self._client

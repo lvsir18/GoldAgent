@@ -65,7 +65,7 @@ async def run(args):
               "primary_scoring":"answer-only contracts, no reward for tool calls or graph structure", "model":settings.agent.model if args.engine=="model" else "oracle-script",
               "input_sha256":hashlib.sha256(input_bytes).hexdigest(),"code_sha256":source_fingerprint(sources),
               "base_prompt":BASE_PROMPT,"max_calls_per_agent":settings.agent.max_steps,"max_tokens_per_request":settings.agent.max_tokens,
-              "temperature":settings.agent.temperature,"thinking":"disabled" if research_mode=="quick" else "enabled baseline; GoldAgent phase-dependent (plan/recovery disabled, synthesis enabled)","research_mode":research_mode,
+              "temperature":settings.agent.temperature,"thinking":"disabled" if research_mode=="quick" else "enabled baseline; GoldAgent phase-dependent (plan/length repair disabled; native control repair/synthesis enabled; answer repair disabled)","research_mode":research_mode,
               "budget_limits":{"calls":args.max_model_calls,"reserved_output_tokens":args.max_output_tokens,"input_chars":args.max_input_chars,"wall_seconds":args.wall_seconds},
               "data_policy":"synthetic only; no production Chat, private holdings, news or data APIs", "manual_review":"pending","measures_model_quality":args.engine=="model"}
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2,ensure_ascii=False),encoding="utf-8")

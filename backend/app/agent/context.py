@@ -48,7 +48,9 @@ def bounded_history(history: list[dict[str, str]], max_chars: int = 24000) -> li
         item = {**item, "content": content}
         if size + len(content) > max_chars:
             if not selected:
-                selected.append({**item, "content": content[-max_chars:] + "\n[Earlier content omitted by the context budget]"})
+                notice = "\n[Earlier content omitted by the context budget]"
+                keep = max(0, max_chars - len(notice))
+                selected.append({**item, "content": (content[-keep:] if keep else "") + notice[:max_chars]})
             break
         selected.append(item); size += len(content)
     return list(reversed(selected))

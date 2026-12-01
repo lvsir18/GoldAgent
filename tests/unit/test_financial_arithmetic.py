@@ -35,3 +35,13 @@ async def test_registered_arithmetic_is_identical_for_offline_agents_and_uses_no
     tool=fixture_tools(EvaluationCase(id="math",category="test",query="synthetic"),AppSettings()).get("calculate_financial_expression")
     result=await tool.ainvoke({"expression":"(21*600+9*650)/30","unit":"CNY/g"})
     assert result["value"]==615 and result["unit"]=="CNY/g"
+
+
+def test_weighted_cost_explanation_steps_are_computed_and_bounded():
+    service=FinancialArithmeticService()
+    result=service.calculate('(10*593+5*644)/(10+5)','CNY/g')
+    assert {s['decimal_value'] for s in result['verified_steps']} >= {'5930','3220','9150','15','610'}
+    for step in result['verified_steps']:
+        assert service.calculate(step['expression'],'number')['decimal_value']==step['decimal_value']
+    assert len(service.calculate('(1+2+3+4)*(5+6+7+8)*(9+10+11+12)','number')['verified_steps'])<=8
+    assert result['verified_steps'][-1]['decimal_value']==result['decimal_value']

@@ -3,6 +3,7 @@ from decimal import Decimal,InvalidOperation
 import re
 
 from ..core.arithmetic import check_numeric_equalities, printed_tolerance, NUMBER
+from ..services.financial_arithmetic import FinancialArithmeticService
 
 
 FACTS = {
@@ -32,6 +33,23 @@ def calculation_facts(tool_results: list[dict]) -> list[dict]:
             continue
         output=observation['output']
         name=observation.get('tool')
+        if name=='calculate_financial_expression':
+            expression,unit=output.get('expression'),output.get('unit')
+            if (not isinstance(expression,str) or not isinstance(unit,str) or output.get('scope')!='arithmetic_only'
+                or unit not in {'number','CNY','CNY/g','USD/oz','g','percent','ratio','count'}):
+                continue
+            try:
+                verified=FinancialArithmeticService().calculate(expression,unit)
+                declared=output.get('decimal_value')
+                if not isinstance(declared,str) or len(declared)>128 or Decimal(declared)!=Decimal(verified['decimal_value']):
+                    continue
+            except (ValueError,InvalidOperation):
+                continue
+            # Only recomputed arithmetic enters privileged context, never provider
+            # prose or the untrusted output's purported explanation steps.
+            facts.append({'kind':'arithmetic','label':'算术工具结果','value':verified['decimal_value'],
+                          'unit':unit,'expression':verified['expression'],'steps':verified['verified_steps']})
+            continue
         result=output.get('results')
         values={}
         if name=='analyze_portfolio' and output.get('pnl_type')=='unrealized':
@@ -60,7 +78,18 @@ def calculation_context(tool_results: list[dict]) -> str:
     if not facts:
         return ''
     lines=['\n【本轮已计算事实】以下来自已成功执行的确定性工具，只核对给定输入，不证明行情、共同样本或可成交性。']
-    lines.extend(f"- {fact['label']}: {fact['value']} {fact['unit']}" for fact in facts)
+    step_chars=0
+    for fact in facts:
+        if fact['kind']!='arithmetic':
+            lines.append(f"- {fact['label']}: {fact['value']} {fact['unit']}")
+            continue
+        lines.append(f"- 算术工具结果（声明单位 {fact['unit']}）: {fact['expression']} = {fact['value']}")
+        for step in fact['steps']:
+            line=f"  已核算步骤（未推断单位）: {step['expression']} = {step['decimal_value']}"
+            if step_chars+len(line)>2400:
+                break
+            lines.append(line)
+            step_chars+=len(line)
     lines.append('正文数字与这些结果一致；不自行重算或生成未经核对的展开乘积，无法确认的公式可省略。保留各工具原有假设和来源边界。')
     return '\n'.join(lines)
 
