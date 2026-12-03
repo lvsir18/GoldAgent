@@ -34,11 +34,15 @@ export async function authenticatedFetch(path: string, init?: RequestInit): Prom
   return response;
 }
 
-export async function apiClient<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiEnvelope<T, M>(path: string, init?: RequestInit): Promise<{ data: T; meta?: M }> {
   const response = await authenticatedFetch(path, init);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.success === false) throw new ApiClientError(payload.error?.code ?? "HTTP_ERROR", payload.error?.message ?? `HTTP ${response.status}`, response.status);
-  return payload.data as T;
+  return payload;
+}
+
+export async function apiClient<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await apiEnvelope<T, unknown>(path, init)).data;
 }
 
 export async function downloadFile(path: string, filename: string) {

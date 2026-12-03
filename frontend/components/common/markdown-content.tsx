@@ -1,10 +1,11 @@
 "use client";
 
 import ReactMarkdown from "react-markdown";
+import { memo } from "react";
 import remarkGfm from "remark-gfm";
 import { publicAnswer } from "@/lib/presentation";
 
-export function MarkdownContent({ content }: { content: string }) {
+export const MarkdownContent = memo(function MarkdownContent({ content }: { content: string }) {
   return (
     <div className="min-w-0 break-words text-sm leading-7">
       <ReactMarkdown
@@ -34,4 +35,4 @@ export function MarkdownContent({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

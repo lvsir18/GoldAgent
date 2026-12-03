@@ -1,10 +1,17 @@
-import { authenticatedFetch, apiClient } from "./client";
+import { authenticatedFetch, apiClient, apiEnvelope } from "./client";
 import type { Session } from "@/types/api";
+
+type SavedMessage = { id: string; role: "user" | "assistant"; content: string };
 
 export const sessionsApi = {
   list: () => apiClient<Session[]>("/sessions"),
   create: (title = "新会话") => apiClient<Session>("/sessions", { method: "POST", body: JSON.stringify({ title }) }),
-  messages: (id: string) => apiClient<Array<{ id: string; role: string; content: string; created_at: string }>>(`/sessions/${id}/messages`),
+  messages: async (id: string, before?: string) => {
+    const params = new URLSearchParams({ limit: "10" });
+    if (before) params.set("before", before);
+    const { data, meta } = await apiEnvelope<SavedMessage[], { next_before?: string | null }>(`/sessions/${id}/messages?${params}`);
+    return { messages: data, nextBefore: meta?.next_before ?? null };
+  },
   rename: (id: string, title: string) => apiClient<Session>(`/sessions/${id}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   remove: (id: string) => apiClient<{ deleted: boolean }>(`/sessions/${id}`, { method: "DELETE" }),
 };

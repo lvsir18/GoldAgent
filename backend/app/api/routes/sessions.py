@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..dependencies import get_current_user_id, get_database
 from ...db.repositories import SessionRepository
@@ -61,8 +61,18 @@ async def delete_session(session_id: str, database: Database = Depends(get_datab
 
 
 @router.get("/{session_id}/messages")
-async def messages(session_id: str, database: Database = Depends(get_database), user_id: str = Depends(get_current_user_id)):
+async def messages(session_id: str, limit: int | None = Query(None, ge=1, le=100),
+        before: str | None = Query(None, min_length=1, max_length=36),
+        database: Database = Depends(get_database), user_id: str = Depends(get_current_user_id)):
+    next_before = None
     async with database.session() as session:
-        items = await SessionRepository(session, user_id).messages(session_id)
+        repository = SessionRepository(session, user_id)
+        if limit is None and before is None:
+            items = await repository.messages(session_id)
+        else:
+            try:
+                items, next_before = await repository.message_page(session_id, limit or 10, before)
+            except LookupError as exc:
+                raise HTTPException(404, "Message cursor not found") from exc
     data = [{"id": item.id, "role": item.role, "content": item.content, "intent": item.intent, "created_at": item.created_at.isoformat()} for item in items]
-    return {"success": True, "data": data, "meta": {"count": len(data)}}
+    return {"success": True, "data": data, "meta": {"count": len(data), "next_before": next_before}}

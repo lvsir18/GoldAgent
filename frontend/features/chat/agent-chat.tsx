@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageSquarePlus, Trash2, Loader2 } from "lucide-react";
 import { useLanguage } from "@/i18n/language";
 import { sessionsApi } from "@/services/api/chat";
@@ -15,7 +15,7 @@ import { ResearchEvidence } from "@/components/common/research-evidence";
 
 export function AgentChat() {
   const { locale, text } = useLanguage();
-  const { sessions, sessionId, messages, busy, activities, activityNote, error: runError,
+  const { sessions, sessionId, messages, nextBefore, loadingOlder, olderError, loadOlder, busy, activities, activityNote, error: runError,
     progress: currentProgress, mode, runId, evidence, notice: runNotice,
     refresh, select: selectSession, newChat, send: startRun, stop } = useChatStore();
   const [input, setInput] = useState("");
@@ -26,6 +26,8 @@ export function AgentChat() {
   const [saving, setSaving] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const lastScrollTop = useRef(0);
+  const prependAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const error = localError || runError;
   const notice = localNotice || ({ completed: text("研究已保存到任务记录", "Research saved to task history"), incomplete: text("研究尚未完成，可调整问题范围后重试", "Research is incomplete. Narrow your question and retry."), stopped: text("已停止，可以修改问题后重试", "Stopped. Edit your question to retry."), "": "" })[runNotice];
   const setMode = (value: string) => useChatStore.setState({ mode: value });
@@ -61,17 +63,50 @@ export function AgentChat() {
   const progress = currentProgress.tool
     ? `${toolLabel(currentProgress.tool)} · ${currentProgress.stage === "tool_started" ? text("执行中", "Running") : currentProgress.success ? text("已完成", "Completed") : text("失败", "Failed")}`
     : stageLabel(currentProgress.stage);
-  useEffect(() => { if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight; }, [messages, progress]);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    const anchor = prependAnchor.current;
+    prependAnchor.current = null;
+    if (!el) return;
+    if (anchor && el.contains(anchor.element)) {
+      el.scrollTop += anchor.element.getBoundingClientRect().top - anchor.top;
+    } else if (follow.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    lastScrollTop.current = el.scrollTop;
+  }, [messages, progress, sessionId]);
+
+  const showOlder = () => loadOlder(() => {
+    const element = viewport.current?.querySelector<HTMLElement>("[data-chat-message]");
+    if (element) prependAnchor.current = { element, top: element.getBoundingClientRect().top };
+  });
+
+  const messageBubbles = useMemo(() => messages.map((message, index) => (
+    <div key={message.id ?? index} data-chat-message className={`max-w-full rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === "user" ? "ml-auto w-fit max-w-[88%] whitespace-pre-wrap bg-gold text-black" : "w-full bg-canvas"}`}>
+      {message.role === "assistant" && message.content
+        ? <MarkdownContent content={message.content}/>
+        : message.content || (busy && index === messages.length - 1 ? progress || text("正在执行…", "Working…") : "")}
+      {message.role === "assistant" && message.content && !busy && <button className="mt-3 block text-xs text-gold" onClick={() => navigator.clipboard.writeText(publicAnswer(message.content)).then(() => setNotice(text("已复制", "Copied"))).catch(e => setError(e.message))}>{text("复制回答", "Copy answer")}</button>}
+    </div>
+  )), [messages, busy, progress, text]);
 
   const select = async (id: string) => {
     if (busy) return;
-    await selectSession(id);
-    setNotice("");
-    setError(null);
+    follow.current = true;
+    prependAnchor.current = null;
+    try {
+      await selectSession(id);
+      setNotice("");
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
   };
 
   const create = () => {
     if (busy) return;
+    follow.current = true;
+    prependAnchor.current = null;
     newChat();
     setNotice("");
     setError(null);
@@ -141,7 +176,19 @@ export function AgentChat() {
           <div className="flex flex-wrap items-center justify-between gap-2"><h1 className="font-medium">{text("黄金研究助手", "Gold Research Agent")}</h1><div className="flex flex-wrap gap-3 text-xs text-gold"><button onClick={() => setShowHistory(v => !v)} aria-expanded={showHistory}>{text("会话历史", "History")}</button><button onClick={create} disabled={busy}>{text("新会话", "New chat")}</button><button onClick={() => setShowActivity(v => !v)} aria-expanded={showActivity}>{text("执行详情", "Activity")}</button><Link href="/tasks">{text("任务记录", "Tasks")}</Link></div></div>
           <p className="text-xs text-muted">{text("结合行情与资料分析，并提示来源与风险", "Analyze market data and references with sources and risk notes")}</p>
         </div>
-        <div ref={viewport} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 scrollbar-subtle sm:p-5">
+        <div ref={viewport} data-chat-viewport onScroll={e => {
+          const el = e.currentTarget;
+          const movingUp = el.scrollTop < lastScrollTop.current;
+          lastScrollTop.current = el.scrollTop;
+          follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+          if (movingUp && el.scrollTop <= 120 && !olderError) void showOlder();
+        }} className="min-h-0 flex-1 space-y-4 overflow-y-auto [overflow-anchor:none] p-4 scrollbar-subtle sm:p-5">
+          {nextBefore && <div className="text-center text-xs">
+            {olderError && <p role="status" className="mb-1 text-muted">{text("较早消息加载失败，可以重试。", "Earlier messages could not be loaded. You can retry.")}</p>}
+            <button type="button" onClick={() => void showOlder()} disabled={loadingOlder} className="py-2 text-gold disabled:opacity-60">
+              {loadingOlder ? text("正在加载较早消息…", "Loading earlier messages…") : text("加载较早消息", "Load earlier messages")}
+            </button>
+          </div>}
           {messages.length === 0 && (
             <div className="mx-auto mt-[8vh] max-w-2xl text-center text-muted">
               <p className="text-lg text-ink">{text("从一个真实任务开始", "Start with a real task")}</p>
@@ -149,20 +196,13 @@ export function AgentChat() {
               <div className="mt-6 grid gap-3 sm:grid-cols-2">{[["今日简报", "Morning brief", "请用简短晨报梳理黄金最新行情和72小时内关键新闻，区分事实、推测与风险并引用来源。"], ["持仓风险", "Portfolio risk", "结合已保存持仓和风险偏好分析当前黄金风险。缺少资料时先说明，不提供自动交易指令。"], ["事件解读", "Event analysis", "检索最近72小时美联储相关新闻，分析对黄金的影响，列出相反情景和可核查来源。"], ["研报问答", "Knowledge Q&A", "检索我的知识库中有关实际利率与黄金的资料，标注文档、页码；没有相关资料则明确说明。"]].map(([zh,en,prompt]) => <button key={zh} onClick={() => setInput(locale === "zh" ? prompt : `Please complete this research task in English: ${prompt}`)} className="rounded-xl border border-line p-4 text-left text-sm text-ink hover:border-gold">{text(zh,en)}<span className="mt-1 block text-xs text-muted">{text("点击填入问题，可编辑后发送", "Click to draft, then edit and send")}</span></button>)}</div>
             </div>
           )}
-          {messages.map((message, index) => (
-            <div key={index} className={`max-w-full rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === "user" ? "ml-auto w-fit max-w-[88%] whitespace-pre-wrap bg-gold text-black" : "w-full bg-canvas"}`}>
-              {message.role === "assistant" && message.content
-                ? <MarkdownContent content={message.content}/>
-                : message.content || (busy ? progress || text("正在执行…", "Working…") : "")}
-              {message.role === "assistant" && message.content && !busy && <button className="mt-3 block text-xs text-gold" onClick={() => navigator.clipboard.writeText(publicAnswer(message.content)).then(() => setNotice(text("已复制", "Copied"))).catch(e => setError(e.message))}>{text("复制回答", "Copy answer")}</button>}
-            </div>
-          ))}
+          {messageBubbles}
           {evidence && <ResearchEvidence evidence={evidence}/>}
           {runId && !busy && <div className="flex flex-wrap gap-4 text-xs text-gold"><button disabled={saving} onClick={async () => { setSaving(true); try { await reportsApi.create({ title: messages.findLast(m => m.role === "user")?.content.slice(0, 60) || "Gold research", run_id: runId }); setNotice(text("报告已保存，可到报告库查看", "Saved to report library")); } catch (e) { setError((e as Error).message); } finally { setSaving(false); } }}>{text("保存研究报告", "Save report")}</button><button onClick={() => researchApi.feedback(runId, "helpful").then(() => setNotice(text("已记录反馈", "Feedback saved"))).catch(e => setError(e.message))}>{text("有帮助", "Helpful")}</button><button onClick={() => researchApi.feedback(runId, "unhelpful").then(() => setNotice(text("已记录反馈", "Feedback saved"))).catch(e => setError(e.message))}>{text("需改进", "Needs improvement")}</button></div>}
           {notice && <p role="status" className="text-xs text-gold">{notice}</p>}
         </div>
         <form onSubmit={send} className="shrink-0 border-t border-line bg-surface p-3 sm:p-4">
-          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted"><select aria-label={text("研究模式", "Research mode")} value={mode} onChange={e => setMode(e.target.value)} disabled={busy} className="rounded border border-line bg-canvas p-1"><option value="quick">{text("快速问答", "Quick answer")}</option><option value="deep">{text("深入研究", "Deep research")}</option></select><span>{text("仅显示执行事实；最终回答经核验后呈现", "Execution facts only; final answer appears after verification")}</span>{messages.length > 0 && !busy && <button type="button" onClick={() => setInput([...messages].reverse().find(m => m.role === "user")?.content ?? "")} className="text-gold">{text("编辑上个问题重试", "Edit last question to retry")}</button>}</div>
+          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted"><select aria-label={text("研究模式", "Research mode")} value={mode} onChange={e => setMode(e.target.value)} disabled={busy} className="rounded border border-line bg-canvas p-1"><option value="quick">{text("快速问答", "Quick answer")}</option><option value="deep">{text("深入研究", "Deep research")}</option></select><span>{text("仅显示执行事实；最终回答经核验后呈现", "Execution facts only; final answer appears after verification")}</span>{messages.length > 0 && !busy && <button type="button" onClick={() => setInput(messages.findLast(m => m.role === "user")?.content ?? "")} className="text-gold">{text("编辑上个问题重试", "Edit last question to retry")}</button>}</div>
           <div className="mx-auto flex w-full max-w-4xl items-end gap-2">
             <textarea
               value={input}

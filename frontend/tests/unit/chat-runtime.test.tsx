@@ -6,7 +6,7 @@ import { useAuthStore } from "@/stores/auth";
 import { sessionsApi, streamChat } from "@/services/api/chat";
 
 vi.mock("@/services/api/chat", () => ({
-  sessionsApi: { create: vi.fn(async () => ({id:"s1",title:"Question"})), list: vi.fn(async () => [{id:"s1",title:"Question"}]), messages: vi.fn(async () => []) },
+  sessionsApi: { create: vi.fn(async () => ({id:"s1",title:"Question"})), list: vi.fn(async () => [{id:"s1",title:"Question"}]), messages: vi.fn(async () => ({messages: [], nextBefore: null})) },
   streamChat: vi.fn(),
 }));
 afterEach(() => { useChatStore.getState().reset(); useAuthStore.getState().setTokens(null); vi.clearAllMocks(); });
@@ -17,6 +17,44 @@ function View() {
 }
 
 describe("route-independent chat runtime", () => {
+  it("prepends one page, ignores duplicate requests, and discards a page after switching conversations", async () => {
+    const recent = { id: "m3", role: "assistant" as const, content: "Latest answer" };
+    const earlier = { id: "m2", role: "user" as const, content: "Earlier question" };
+    vi.mocked(sessionsApi.messages).mockResolvedValueOnce({ messages: [recent], nextBefore: "m3" });
+    await useChatStore.getState().select("s1");
+    let finish!: (page: Awaited<ReturnType<typeof sessionsApi.messages>>) => void;
+    vi.mocked(sessionsApi.messages).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const anchor = vi.fn();
+    const first = useChatStore.getState().loadOlder(anchor);
+    await useChatStore.getState().loadOlder(anchor);
+    expect(sessionsApi.messages).toHaveBeenCalledTimes(2);
+    finish({ messages: [earlier, recent], nextBefore: "m2" });
+    await first;
+    expect(anchor).toHaveBeenCalledTimes(1);
+    expect(useChatStore.getState().messages).toEqual([earlier, recent]);
+
+    vi.mocked(sessionsApi.messages).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = useChatStore.getState().loadOlder(anchor);
+    await useChatStore.getState().select("s2");
+    finish({ messages: [earlier], nextBefore: null });
+    await pending;
+    expect(anchor).toHaveBeenCalledTimes(1);
+    expect(useChatStore.getState()).toMatchObject({ sessionId: "s2", messages: [], loadingOlder: false, nextBefore: null });
+  });
+
+  it("keeps the cursor for retry after a history request fails", async () => {
+    const latest = { id: "m2", role: "assistant" as const, content: "Latest answer" };
+    vi.mocked(sessionsApi.messages).mockResolvedValueOnce({ messages: [latest], nextBefore: "m2" });
+    await useChatStore.getState().select("s1");
+    vi.mocked(sessionsApi.messages).mockRejectedValueOnce(new Error("fixture offline"));
+    await useChatStore.getState().loadOlder(() => {});
+    expect(useChatStore.getState()).toMatchObject({ olderError: true, nextBefore: "m2", messages: [latest] });
+    vi.mocked(sessionsApi.messages).mockResolvedValueOnce({ messages: [{ id: "m1", role: "user", content: "Earlier question" }], nextBefore: null });
+    await useChatStore.getState().loadOlder(() => {});
+    expect(useChatStore.getState().messages.map(message => message.id)).toEqual(["m1", "m2"]);
+    expect(useChatStore.getState().olderError).toBe(false);
+  });
+
   it("moves a continued conversation first while running and keeps server order after refresh", async () => {
     const old = {id:"old",title:"Earlier",status:"active",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"};
     const newer = {...old,id:"newer",title:"Later",created_at:"2026-01-02T00:00:00Z",updated_at:"2026-01-02T00:00:00Z"};

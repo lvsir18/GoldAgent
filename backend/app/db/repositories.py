@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import AgentRun, MessageRecord, PortfolioRecord, SessionRecord, ToolCallRecord, User
@@ -69,6 +69,22 @@ class SessionRepository:
             return []
         query = select(MessageRecord).where(MessageRecord.session_id == session_id).order_by(MessageRecord.created_at)
         return list((await self.session.scalars(query)).all())
+
+    async def message_page(self, session_id: str, limit: int, before: str | None) -> tuple[list[MessageRecord], str | None]:
+        if not await self.get(session_id):
+            if before is not None:
+                raise LookupError("Message cursor not found")
+            return [], None
+        query = select(MessageRecord).where(MessageRecord.session_id == session_id)
+        if before is not None:
+            anchor = await self.session.scalar(query.where(MessageRecord.id == before))
+            if anchor is None:
+                raise LookupError("Message cursor not found")
+            query = query.where(tuple_(MessageRecord.created_at, MessageRecord.id) < (anchor.created_at, anchor.id))
+        query = query.order_by(MessageRecord.created_at.desc(), MessageRecord.id.desc()).limit(limit + 1)
+        newest_first = list((await self.session.scalars(query)).all())
+        page = newest_first[:limit]
+        return page[::-1], page[-1].id if len(newest_first) > limit else None
 
     async def add_message(self, session_id: str, role: str, content: str, intent: str | None = None) -> MessageRecord:
         conversation = await self.get(session_id)

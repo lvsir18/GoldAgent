@@ -1,9 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-const ok = (route: Route, data: unknown) => route.fulfill({
+const ok = (route: Route, data: unknown, meta = {}) => route.fulfill({
   status: 200,
   contentType: "application/json",
-  body: JSON.stringify({ success: true, data, meta: {} }),
+  body: JSON.stringify({ success: true, data, meta }),
 });
 
 async function mockApi(page: Page) {
@@ -39,6 +39,51 @@ async function mockApi(page: Page) {
 
 test.beforeEach(async ({ page }) => mockApi(page));
 
+test("long history loads in pages while keeping the reading position and draft", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 600 });
+  await page.addInitScript(() => localStorage.setItem("goldagent.locale", "en"));
+  const created_at = "2026-01-01T00:00:00Z";
+  await page.route("**/api/v1/sessions", route => ok(route, [{ id: "long", title: "Long history", status: "active", created_at, updated_at: created_at }]));
+  const messages = Array.from({ length: 26 }, (_, i) => ({
+    id: `message-${i + 1}`, role: i % 2 === 0 ? "user" : "assistant", content: `Synthetic history item ${i + 1}`, created_at,
+  }));
+  const cursors: (string | null)[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/sessions/long/messages?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("limit")).toBe("10");
+    const cursor = params.get("before");
+    cursors.push(cursor);
+    if (cursor) await gate;
+    const end = cursor ? messages.findIndex(message => message.id === cursor) : messages.length;
+    const start = Math.max(0, end - 10);
+    return ok(route, messages.slice(start, end), { next_before: start > 0 ? messages[start].id : null });
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Long history", exact: true }).click();
+  const viewport = page.locator("[data-chat-viewport]");
+  const bubbles = viewport.locator("[data-chat-message]");
+  const oldestVisible = viewport.getByText("Synthetic history item 17", { exact: true });
+  await expect(bubbles).toHaveCount(10);
+  await expect(viewport.getByText("Synthetic history item 7", { exact: true })).toHaveCount(0);
+  expect(cursors).toEqual([null]);
+  await page.getByRole("textbox").fill("Unsent draft");
+  await viewport.evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(() => cursors).toEqual([null, "message-17"]);
+  const offset = () => oldestVisible.evaluate(el => el.getBoundingClientRect().top - el.closest("[data-chat-viewport]")!.getBoundingClientRect().top);
+  const initialOffset = await offset();
+  release();
+  await expect(bubbles).toHaveCount(20);
+  expect(Math.abs(await offset() - initialOffset)).toBeLessThan(3);
+  expect(cursors).toEqual([null, "message-17"]);
+  await page.getByRole("button", {name:"Load earlier messages", exact:true}).click();
+  await expect(bubbles).toHaveCount(26);
+  await expect(page.getByRole("button", {name:"Load earlier messages", exact:true})).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveValue("Unsent draft");
+});
+
 for (const locale of ["zh", "en"] as const) {
   test(`conversation history follows latest messages and survives reload (${locale})`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem("goldagent.locale", value), locale);
@@ -48,7 +93,7 @@ for (const locale of ["zh", "en"] as const) {
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });
     await page.route("**/api/v1/sessions", route => ok(route, continued ? [earlier, newer] : [newer, earlier]));
-    await page.route("**/api/v1/sessions/earlier/messages", route => ok(route, [{id:"old-message",role:"assistant",content:"合成历史回答",created_at:earlier.created_at}]));
+    await page.route("**/api/v1/sessions/earlier/messages?*", route => ok(route, [{id:"old-message",role:"assistant",content:"合成历史回答",created_at:earlier.created_at}]));
     await page.route("**/api/v1/chat/stream", async route => {
       expect(route.request().postDataJSON().session_id).toBe("earlier");
       continued = true;
@@ -79,7 +124,7 @@ for (const locale of ["zh", "en"] as const) {
   test(`old conversation survives model timeout and can retry (${locale})`, async ({ page }) => {
     await page.addInitScript(value => localStorage.setItem("goldagent.locale", value), locale);
     await page.route("**/api/v1/sessions", route => ok(route, [{id:"old-session",title:"离线历史会话",status:"active",created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}]));
-    await page.route("**/api/v1/sessions/old-session/messages", route => ok(route, [{id:"old-message",role:"assistant",content:"保留的离线历史回答",created_at:"2026-01-01T00:00:00Z"}]));
+    await page.route("**/api/v1/sessions/old-session/messages?*", route => ok(route, [{id:"old-message",role:"assistant",content:"保留的离线历史回答",created_at:"2026-01-01T00:00:00Z"}]));
     let requests = 0;
     await page.route("**/api/v1/chat/stream", route => {
       expect(route.request().postDataJSON().session_id).toBe("old-session");

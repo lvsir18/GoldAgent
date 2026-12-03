@@ -5,7 +5,7 @@ import { sessionsApi, streamChat } from "@/services/api/chat";
 import { useAuthStore } from "@/stores/auth";
 import type { Session } from "@/types/api";
 
-export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type ChatMessage = { id?: string; role: "user" | "assistant"; content: string };
 type Activity = { tool: string; success: boolean | null };
 type Progress = { stage: string; tool?: string; success?: boolean };
 type Notice = "" | "completed" | "incomplete" | "stopped";
@@ -13,6 +13,9 @@ type ChatState = {
   sessions: Session[];
   sessionId: string | null;
   messages: ChatMessage[];
+  nextBefore: string | null;
+  loadingOlder: boolean;
+  olderError: boolean;
   busy: boolean;
   activities: Activity[];
   activityNote: "idle" | "deciding" | "no-tools";
@@ -24,6 +27,7 @@ type ChatState = {
   mode: string;
   refresh: () => Promise<void>;
   select: (id: string) => Promise<void>;
+  loadOlder: (beforePrepend: () => void) => Promise<void>;
   newChat: () => void;
   send: (question: string, mode: string) => Promise<void>;
   stop: () => void;
@@ -31,6 +35,7 @@ type ChatState = {
 };
 
 const empty = () => ({ sessions: [] as Session[], sessionId: null, messages: [] as ChatMessage[], busy: false,
+  nextBefore: null as string | null, loadingOlder: false, olderError: false,
   activities: [] as Activity[], activityNote: "idle" as const, error: null, progress: { stage: "" },
   runId: "", evidence: null, notice: "" as Notice, mode: "quick" });
 let controller: AbortController | null = null;
@@ -47,10 +52,30 @@ export const useChatStore = create<ChatState>((set, get) => ({
   select: async id => {
     if (get().busy) return;
     const version = ++generation;
+    set({ loadingOlder: false, olderError: false });
     const history = await sessionsApi.messages(id);
     if (version !== generation) return;
-    set({ sessionId: id, messages: history.map(m => ({ role: m.role as ChatMessage["role"], content: m.content })),
+    set({ sessionId: id, messages: history.messages, nextBefore: history.nextBefore, loadingOlder: false, olderError: false,
       activities: [], activityNote: "idle", error: null, progress: { stage: "" }, runId: "", evidence: null, notice: "" });
+  },
+  loadOlder: async beforePrepend => {
+    const { sessionId, nextBefore, loadingOlder } = get();
+    if (!sessionId || !nextBefore || loadingOlder) return;
+    const version = generation;
+    const stillCurrent = () => generation === version && get().sessionId === sessionId && get().nextBefore === nextBefore;
+    set({ loadingOlder: true, olderError: false });
+    try {
+      const history = await sessionsApi.messages(sessionId, nextBefore);
+      if (!stillCurrent()) return;
+      const displayed = get().messages;
+      const known = new Set(displayed.map(message => message.id));
+      const older = history.messages.filter(message => !known.has(message.id));
+      if (older.length) beforePrepend();
+      set({ messages: older.length ? [...older, ...displayed] : displayed,
+        nextBefore: history.nextBefore, loadingOlder: false });
+    } catch {
+      if (stillCurrent()) set({ loadingOlder: false, olderError: true });
+    }
   },
   newChat: () => {
     if (get().busy) return;
@@ -70,8 +95,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const current = () => generation === version;
     const abort = new AbortController();
     controller = abort;
-    set(state => ({ busy: true, mode, error: null, progress: { stage: "starting" }, runId: "", evidence: null, notice: "",
-      activities: [], activityNote: "deciding", messages: [...state.messages, { role: "user", content: question }, { role: "assistant", content: "" }] }));
+    set(state => ({ busy: true, mode, error: null, progress: { stage: "starting" }, runId: "", evidence: null, notice: "", loadingOlder: false,
+      activities: [], activityNote: "deciding", messages: [...state.messages, { id: `local-${version}-user`, role: "user", content: question }, { id: `local-${version}-assistant`, role: "assistant", content: "" }] }));
     let finished = false;
     let toolCount = 0;
     try {
